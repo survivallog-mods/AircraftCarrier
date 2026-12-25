@@ -11,6 +11,7 @@ namespace SurvivalLog.AircraftCarrier;
 internal static class CarrierConfig
 {
     internal const int Id = 99020;
+    internal const int CommandFuncId = 99021;
     internal const string ResName = "P_AircraftCarrier";
     internal static readonly ModDevices.Def Def = new ModDevices.Def(Id, "ac_aircraft_carrier.png", biteByAll: true);
 
@@ -43,14 +44,15 @@ internal static class CarrierConfig
         if (cm == null) return false;
         var td = cm._Config_TowerDevice_Dict;
         var fu = cm._Config_Furniture_Dict;
+        var ff = cm._Config_FurnitureFunc_Dict;
         var it = cm._Config_Item_Dict;
         var pl = cm._Config_ProductionList_Dict;
         var dl = cm._Config_DefenseLv_Dict;
-        if (td == null || fu == null || it == null || pl == null || dl == null) return false;
+        if (td == null || fu == null || ff == null || it == null || pl == null || dl == null) return false;
 
         _iconWeb = ModDevices.EnsureIcon(Def);
 
-        if (SentinelsGreen(td, fu, it, pl, dl))
+        if (SentinelsGreen(td, fu, ff, it, pl, dl))
         {
             CarrierModelSupply.Arm();
             return true;
@@ -58,15 +60,16 @@ internal static class CarrierConfig
         try
         {
             InjectTower(td);
+            InjectFurnitureFunc(ff);
             InjectFurniture(fu);
             InjectItem(it);
             InjectRecipe(pl);
             UnlockDefenseLv4(dl);
-            AircraftCarrierPlugin.Trace("[AC] tables injected 99020 (6x3) + defenseLv4 unlocked");
+            AircraftCarrierPlugin.Trace("[AC] tables injected 99020 (6x3) + func 99021 + defenseLv4 unlocked");
         }
         catch (Exception e) { AircraftCarrierPlugin.Trace("[AC] Inject: " + e.Message); }
 
-        if (!SentinelsGreen(td, fu, it, pl, dl)) return false;
+        if (!SentinelsGreen(td, fu, ff, it, pl, dl)) return false;
         CarrierModelSupply.Arm();
         return true;
     }
@@ -74,6 +77,7 @@ internal static class CarrierConfig
     private static bool SentinelsGreen(
         Il2CppSystem.Collections.Generic.Dictionary<int, Config_TowerDevice> td,
         Il2CppSystem.Collections.Generic.Dictionary<int, Config_Furniture> fu,
+        Il2CppSystem.Collections.Generic.Dictionary<int, Config_FurnitureFunc> ff,
         Il2CppSystem.Collections.Generic.Dictionary<int, Config_Item> it,
         Il2CppSystem.Collections.Generic.Dictionary<int, Config_ProductionList> pl,
         Il2CppSystem.Collections.Generic.Dictionary<int, Config_DefenseLv> dl)
@@ -81,10 +85,38 @@ internal static class CarrierConfig
         try
         {
             var lv4 = dl.TryGetValue(DefenseLvKey, out var row) ? row : null;
-            return td.ContainsKey(Id) && fu.ContainsKey(Id) && it.ContainsKey(Id) && pl.ContainsKey(Id)
+            return td.ContainsKey(Id) && fu.ContainsKey(Id) && ff.ContainsKey(CommandFuncId)
+                   && it.ContainsKey(Id) && pl.ContainsKey(Id)
                    && lv4 != null && Contains(lv4.unlock_recipes, Id);
         }
         catch { return false; }
+    }
+
+    private static void InjectFurnitureFunc(Il2CppSystem.Collections.Generic.Dictionary<int, Config_FurnitureFunc> ff)
+    {
+        if (!ff.TryGetValue(CommandFuncId, out var fn) || fn == null) { fn = new Config_FurnitureFunc(); ff[CommandFuncId] = fn; }
+        fn.ID = CommandFuncId;
+        fn.BtnName = "航母总控";
+        fn.BtnName_Local = "航母总控";
+        fn.BtnTips = "打开航空母舰总控台，升阶航母并管理 6 架武装无人机";
+        fn.BtnTips_Local = fn.BtnTips;
+        fn.ConfirmInfo = "";
+        fn.ConfirmInfo_Local = "";
+        fn.VisibilityConditionSetId = 0;
+        fn.DemoTwoMode = 0;
+        fn.ConditionSetId = 0;
+        fn.BtnIcon = "../../Res/icon/icon_line_upgrade.png";
+        fn.Chapter = 2;
+        fn.FunCD = 0;
+        fn.DailyMax = 0;
+        fn.RewardSetId = 0;
+        fn.FuncType = 2;
+        fn.ActionIds = L(9134); // 占位：执行时由 BaseStateReducer Prefix 截断直开 WebView
+        fn.JumpMapId = 0;
+        fn.RecommendWeight = 0;
+        fn.PreviewAttrDelta = "";
+        fn.GroupKey = "";
+        fn.GroupOrder = 0;
     }
 
     private static void InjectTower(Il2CppSystem.Collections.Generic.Dictionary<int, Config_TowerDevice> td)
@@ -131,7 +163,7 @@ internal static class CarrierConfig
         f.FurnitureHP = 600; f.FurnitureHPMax = 600;
         f.FurnitureLowHP = ""; f.FurnitureLowHP_Local = "";
         f.isFurnitureDead = false; f.FurnitureDeadText = ""; f.FurnitureDeadText_Local = "";
-        f.FurnitureFunc = L(9121, 9122);
+        f.FurnitureFunc = L(CommandFuncId, 9121, 9122);
         f.RemoveFunc = L(299);
         f.MoveFunc = L(1608);
         f.RemoveGet = L();

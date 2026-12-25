@@ -5,12 +5,13 @@ using Object = UnityEngine.Object;
 
 namespace SurvivalLog.AircraftCarrier;
 
-/// <summary>挂在每台航空母舰实例上的总控组件：管理存档进度、6 个机位无人机编队与 VLS 垂发导弹。</summary>
+/// <summary>挂在每台航空母舰实例上的总控组件：管理存档进度、6 个机位无人机编队、甲板战术灯与 VLS 垂发导弹。</summary>
 internal sealed class CarrierController : MonoBehaviour
 {
     internal static readonly List<CarrierController> AllCarriers = new();
 
-    internal string SaveKey { get; private set; }
+    internal long LogicInstanceId { get; private set; }
+    internal string SaveKey { get; private set; } = $"{CarrierConfig.Id}#pending";
     internal CarrierSaveData SaveData => AircraftCarrierPlugin.SaveStore.GetOrNew(WorldGeneration.Key, SaveKey);
 
     private readonly Transform[] _padAnchors = new Transform[CarrierRules.MaxDronePads];
@@ -21,32 +22,94 @@ internal sealed class CarrierController : MonoBehaviour
     private int _pendingSalvo;
     private float _salvoTimer;
     private int _vlsMuzzleIdx;
-    private bool _init;
+    private bool _init, _fleetSpawned;
+    private Vector3 _lastCellPos;
 
     public CarrierController(IntPtr p) : base(p) { }
     public CarrierController() { }
 
     internal void Initialize()
     {
-        var p = transform.position;
-        SaveKey = $"{CarrierConfig.Id}#{Mathf.RoundToInt(p.x)},{Mathf.RoundToInt(p.z)}";
         CacheAnchors();
+        AttachDeckFloodlight();
         if (!AllCarriers.Contains(this)) AllCarriers.Add(this);
-        SyncFleet();
         _init = true;
+        TryActivateAtWorldPosition();
     }
 
-    internal void BindSaveKey(string key)
+    internal void BindLogicId(long logicId)
     {
-        if (string.IsNullOrEmpty(key) || key == SaveKey) return;
-        SaveKey = key;
-        SyncFleet();
+        if (logicId == 0) return;
+        LogicInstanceId = logicId;
+        TryActivateAtWorldPosition();
     }
 
     internal DroneUnit GetDrone(int padIndex)
     {
         if (padIndex < 0 || padIndex >= _drones.Length) return null;
         return _drones[padIndex];
+    }
+
+    private void AttachDeckFloodlight()
+    {
+        if (transform.Find("AC_DeckFloodlight") != null) return;
+        try
+        {
+            var go = new GameObject("AC_DeckFloodlight");
+            go.transform.SetParent(transform, false);
+            go.transform.localPosition = new Vector3(0.72f, 2.08f, 0.38f);
+            go.transform.LookAt(transform.TransformPoint(new Vector3(-0.42f, 0.85f, 0.0f)));
+            var l = go.AddComponent<Light>();
+            l.type = LightType.Spot;
+            l.spotAngle = 108f;
+            l.innerSpotAngle = 62f;
+            l.range = 5.8f;
+            l.intensity = 3.2f;
+            l.color = new Color(0.90f, 0.95f, 1.0f);
+            l.shadows = LightShadows.None;
+        }
+        catch (Exception e)
+        {
+            AircraftCarrierPlugin.Trace("[AC] floodlight: " + e.Message);
+        }
+    }
+
+    private void TryActivateAtWorldPosition()
+    {
+        var p = transform.position;
+        if (p.sqrMagnitude < 0.01f && LogicInstanceId == 0) return;
+
+        var rx = Mathf.RoundToInt(p.x);
+        var rz = Mathf.RoundToInt(p.z);
+        var newKey = $"{CarrierConfig.Id}#{rx},{rz}";
+
+        if (!_fleetSpawned)
+        {
+            SaveKey = newKey;
+            _lastCellPos = new Vector3(rx, 0f, rz);
+            _fleetSpawned = true;
+            SyncFleet();
+            AircraftCarrierPlugin.Trace($"[AC] carrier activated key={SaveKey} logicId={LogicInstanceId} pos={p}");
+            return;
+        }
+
+        if (newKey != SaveKey && p.sqrMagnitude > 0.01f)
+        {
+            var slot = WorldGeneration.Key;
+            var store = AircraftCarrierPlugin.SaveStore;
+            if (store.TryGet(slot, SaveKey, out var oldData) && !store.TryGet(slot, newKey, out _))
+            {
+                var target = store.GetOrNew(slot, newKey);
+                target.Level = oldData.Level;
+                for (var i = 0; i < CarrierRules.MaxDronePads; i++)
+                    target.Drones[i] = oldData.Drones[i].Clone();
+                store.Remove(slot, SaveKey);
+                AircraftCarrierPlugin.SaveProgress();
+                AircraftCarrierPlugin.Trace($"[AC] carrier relocated {SaveKey} -> {newKey}");
+            }
+            SaveKey = newKey;
+            _lastCellPos = new Vector3(rx, 0f, rz);
+        }
     }
 
     internal bool TryUpgradeCarrier(out string message)
@@ -113,6 +176,7 @@ internal sealed class CarrierController : MonoBehaviour
 
     internal void SyncFleet()
     {
+        if (!_fleetSpawned) return;
         var tier = CarrierRules.GetTier(SaveData.Level);
         var droneTpl = CarrierModelSupply.DroneTemplate;
         if (droneTpl == null) return;
@@ -148,7 +212,9 @@ internal sealed class CarrierController : MonoBehaviour
         if (!_init) return;
         if (AircraftCarrierPlugin.Enabled != null && !AircraftCarrierPlugin.Enabled.Value) return;
 
-        // 实时同步搬动后的停机位坐标
+        TryActivateAtWorldPosition();
+        if (!_fleetSpawned) return;
+
         for (var i = 0; i < CarrierRules.MaxDronePads; i++)
         {
             var d = _drones[i];

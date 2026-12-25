@@ -33,8 +33,11 @@ internal static class CarrierModelSupply
     internal static Material CreateDroneInstanceMaterial()
     {
         EnsureLoaded();
-        return CarrierMaterials.CreatePbr("DroneUnitMat", _dAlbedo, _dNormal, _dMet, _dAo, 0.72f, 0.96f, _dEmis,
-            new Color(0.25f, 0.92f, 1.0f) * 1.4f);
+        return CarrierMaterials.CreatePbr("DroneUnitMat", _dAlbedo, _dNormal, _dMet, _dAo,
+            metallic: 0.14f, smooth: 0.46f,
+            baseColor: new Color(1.38f, 1.42f, 1.48f), occlusionStrength: 0.35f,
+            useMetGlossMap: false,
+            emission: _dEmis, emissionColor: new Color(0.25f, 0.92f, 1.0f) * 1.4f);
     }
 
     internal static void ApplyMissileMaterials(GameObject missile)
@@ -106,7 +109,10 @@ internal static class CarrierModelSupply
 
     private static void ApplyCarrierMaterial(GameObject inst)
     {
-        _carrierMat ??= CarrierMaterials.CreatePbr("CarrierRuntimeMat", _cAlbedo, _cNormal, _cMet, _cAo, 0.78f, 0.94f);
+        _carrierMat ??= CarrierMaterials.CreatePbr("CarrierRuntimeMat", _cAlbedo, _cNormal, _cMet, _cAo,
+            metallic: 0.12f, smooth: 0.42f,
+            baseColor: new Color(1.42f, 1.44f, 1.48f), occlusionStrength: 0.35f,
+            useMetGlossMap: false);
         if (_carrierMat == null) return;
         foreach (var mr in inst.GetComponentsInChildren<MeshRenderer>(true))
         {

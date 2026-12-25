@@ -22,6 +22,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="modcenter.json" />
+    <EmbeddedResource Include="carrier_panel.js" LogicalName="SurvivalLog.AircraftCarrier.carrier_panel.js" />
     <EmbeddedResource Include="Resources\ac_aircraft_carrier.png" />
     <EmbeddedResource Include="..\_tools\ACAssets\BundleOutput\aircraftcarrier_assets" LogicalName="SurvivalLog.AircraftCarrier.Resources.aircraftcarrier_assets" />
   </ItemGroup>
@@ -93,6 +94,10 @@
     </Reference>
     <Reference Include="0Harmony">
       <HintPath>E:\SteamLibrary\steamapps\common\Survival Log\BepInEx\core\0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Vuplex.WebView">
+      <HintPath>E:\SteamLibrary\steamapps\common\Survival Log\BepInEx\interop\Vuplex.WebView.dll</HintPath>
       <Private>false</Private>
     </Reference>
   </ItemGroup>

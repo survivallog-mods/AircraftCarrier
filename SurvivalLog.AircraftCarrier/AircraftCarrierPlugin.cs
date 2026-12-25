@@ -146,7 +146,7 @@ internal sealed class AcTicker : MonoBehaviour
         WorldGeneration.Poll();
         CarrierCombatHelper.TickBurns(Time.deltaTime);
         CarrierSelectionHook.Tick();
-        CarrierCommandUi.Tick();
+        CarrierWebUi.Tick();
 
         _acc += Time.unscaledDeltaTime;
         if (_acc < 2f) return;
