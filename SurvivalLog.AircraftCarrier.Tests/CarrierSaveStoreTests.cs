@@ -1,0 +1,81 @@
+using System;
+using System.IO;
+using Xunit;
+
+namespace SurvivalLog.AircraftCarrier.Tests;
+
+public sealed class CarrierSaveStoreTests : IDisposable
+{
+    private readonly string _tempDir;
+    private readonly string _path;
+
+    public CarrierSaveStoreTests()
+    {
+        _tempDir = Path.Combine(Path.GetTempPath(), "ac_tests_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_tempDir);
+        _path = Path.Combine(_tempDir, "save.json");
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_tempDir, true); } catch { }
+    }
+
+    [Fact]
+    public void SwitchingAmmo_PreservesEachBranchLevelAcrossReload()
+    {
+        var store = new CarrierSaveStore(_path);
+        var carrier = store.GetOrNew("slotA", "99020#10,4");
+        carrier.Level = 3;
+        var d0 = carrier.GetDrone(0);
+        d0.SetLevel(AmmoType.Normal, 4);
+        d0.Ammo = (int)AmmoType.Explosive;
+        d0.SetLevel(AmmoType.Explosive, 3);
+        d0.Ammo = (int)AmmoType.Incendiary;
+        d0.SetLevel(AmmoType.Incendiary, 2);
+        d0.Ammo = (int)AmmoType.Normal;
+        store.Save();
+
+        var reloaded = new CarrierSaveStore(_path);
+        reloaded.Load();
+        Assert.True(reloaded.TryGet("slotA", "99020#10,4", out var loaded));
+        Assert.Equal(3, loaded.Level);
+        var ld0 = loaded.GetDrone(0);
+        Assert.Equal(AmmoType.Normal, ld0.CurrentAmmo);
+        Assert.Equal(4, ld0.GetLevel(AmmoType.Normal));
+        Assert.Equal(3, ld0.GetLevel(AmmoType.Explosive));
+        Assert.Equal(2, ld0.GetLevel(AmmoType.Incendiary));
+    }
+
+    [Fact]
+    public void CorruptFile_ResetsCleanlyWithoutThrowing()
+    {
+        File.WriteAllText(_path, "{broken json!!!");
+        string logged = null;
+        var store = new CarrierSaveStore(_path, msg => logged = msg);
+        store.Load();
+        Assert.NotNull(logged);
+        Assert.Equal(1, store.GetOrNew("s", "k").Level);
+    }
+
+    [Fact]
+    public void MergeMaxInto_CombinesHighestCarrierAndBranchLevels()
+    {
+        var store = new CarrierSaveStore(_path);
+        var s1 = store.GetOrNew("old", "c1");
+        s1.Level = 3;
+        s1.GetDrone(1).SetLevel(AmmoType.Explosive, 5);
+
+        var s2 = store.GetOrNew("new", "c1");
+        s2.Level = 2;
+        s2.GetDrone(1).SetLevel(AmmoType.Normal, 4);
+        s2.GetDrone(1).SetLevel(AmmoType.Explosive, 2);
+
+        var merged = store.MergeMaxInto("new");
+        Assert.True(merged > 0);
+        var res = store.GetOrNew("new", "c1");
+        Assert.Equal(3, res.Level);
+        Assert.Equal(4, res.GetDrone(1).GetLevel(AmmoType.Normal));
+        Assert.Equal(5, res.GetDrone(1).GetLevel(AmmoType.Explosive));
+    }
+}

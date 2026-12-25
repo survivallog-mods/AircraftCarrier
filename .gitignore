@@ -1,0 +1,24 @@
+bin/
+obj/
+release/
+coscli_output/
+
+# 大体积原始 3D 模型、中间烘焙产物与审核出图（不入库）
+raw/
+work/
+__pycache__/
+*.log
+
+# Unity 资产工程缓存与大体积 FBX/4K 源贴图（重打 bundle 需本地保留 CarrierV2 源资产）
+_tools/ACAssets/Library/
+_tools/ACAssets/Temp/
+_tools/ACAssets/Logs/
+_tools/ACAssets/obj/
+_tools/ACAssets/UserSettings/
+_tools/ACAssets/*.log
+_tools/ACAssets/Assets/CarrierV2/*.fbx
+_tools/ACAssets/Assets/CarrierV2/*.png
+_tools/ACAssets/Assets/CarrierV2/*.fbx.meta
+_tools/ACAssets/Assets/CarrierV2/*.png.meta
+_tools/ACAssets/BundleOutput/*.manifest
+_tools/ACAssets/BundleOutput/BundleOutput
