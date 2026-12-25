@@ -111,7 +111,7 @@ internal static class CarrierConfig
         fn.DailyMax = 0;
         fn.RewardSetId = 0;
         fn.FuncType = 2;
-        fn.ActionIds = L(9134); // 占位：执行时由 BaseStateReducer Prefix 截断直开 WebView
+        fn.ActionIds = L(1935); // 无条件打开面板动作（避免 9134 要求 UpgradeToId>0 被官方过滤）
         fn.JumpMapId = 0;
         fn.RecommendWeight = 0;
         fn.PreviewAttrDelta = "";
@@ -160,7 +160,8 @@ internal static class CarrierConfig
         f.FurnitureType = 0; f.ShopPage = 0; f.DemoTwoMode = 0;
         f.SlotType = 10;
         f.isAutoSilence = false; f.isShowName = true; f.ShowStorage = 0; f.isShowHP = true;
-        f.FurnitureHP = 600; f.FurnitureHPMax = 600;
+        var hpFloor = Math.Max(6000, f.FurnitureHPMax);
+        f.FurnitureHP = hpFloor; f.FurnitureHPMax = hpFloor;
         f.FurnitureLowHP = ""; f.FurnitureLowHP_Local = "";
         f.isFurnitureDead = false; f.FurnitureDeadText = ""; f.FurnitureDeadText_Local = "";
         f.FurnitureFunc = L(CommandFuncId, 9121, 9122);

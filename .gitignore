@@ -20,5 +20,13 @@ _tools/ACAssets/Assets/CarrierV2/*.fbx
 _tools/ACAssets/Assets/CarrierV2/*.png
 _tools/ACAssets/Assets/CarrierV2/*.fbx.meta
 _tools/ACAssets/Assets/CarrierV2/*.png.meta
+_tools/ACAssets/Assets/CarrierNimitz/*.fbx
+_tools/ACAssets/Assets/CarrierNimitz/*.fbx.meta
+_tools/ACAssets/Assets/CarrierNimitz/tex/*.png
+_tools/ACAssets/Assets/CarrierNimitz/tex/*.png.meta
+_tools/ACAssets/Assets/CarrierNimitz/missile_tex/*.png
+_tools/ACAssets/Assets/CarrierNimitz/missile_tex/*.png.meta
+_tools/ACAssets/Assets/CarrierV3/
+_tools/ACAssets/Assets/CarrierV3.meta
 _tools/ACAssets/BundleOutput/*.manifest
 _tools/ACAssets/BundleOutput/BundleOutput

@@ -60,6 +60,8 @@ internal sealed class DroneSaveData
 internal sealed class CarrierSaveData
 {
     [JsonPropertyName("level")] public int Level = 1;
+    [JsonPropertyName("vlsStock")] public int VlsStock = -1;
+    [JsonPropertyName("vlsAccSec")] public int VlsRechargeAccSec;
     [JsonPropertyName("drones")] public DroneSaveData[] Drones = CreateDefaultDrones();
 
     internal static DroneSaveData[] CreateDefaultDrones()
@@ -105,7 +107,13 @@ internal sealed class CarrierSaveData
     internal CarrierSaveData Clone()
     {
         Normalize();
-        var copy = new CarrierSaveData { Level = Level, Drones = new DroneSaveData[Drones.Length] };
+        var copy = new CarrierSaveData
+        {
+            Level = Level,
+            VlsStock = VlsStock,
+            VlsRechargeAccSec = VlsRechargeAccSec,
+            Drones = new DroneSaveData[Drones.Length]
+        };
         for (var i = 0; i < Drones.Length; i++) copy.Drones[i] = Drones[i].Clone();
         return copy;
     }

@@ -69,7 +69,7 @@ internal static class CarrierCombatHelper
             if (old.Visual != null) UnityEngine.Object.Destroy(old.Visual);
             Zones.RemoveAt(0);
         }
-        var vis = DroneWeaponFx.SpawnBurnRing(center, radius, duration);
+        var vis = DroneWeaponFx.SpawnBurnFlames(center, radius, duration);
         Zones.Add(new BurnZone
         {
             Center = center,

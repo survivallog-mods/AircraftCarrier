@@ -28,6 +28,9 @@ internal sealed class CarrierTierSpec
     internal int MaxHp { get; init; }
     internal int ActivePads { get; init; }
     internal int VlsSalvoCount { get; init; }
+    internal int VlsMaxStock { get; init; }
+    internal int VlsRechargeGameSec { get; init; }
+    internal int VlsFireIntervalGameSec { get; init; }
     internal int VlsDamage { get; init; }
     internal float VlsRange { get; init; }
     internal float VlsRadius { get; init; }
@@ -61,9 +64,12 @@ internal static class CarrierRules
         new()
         {
             Level = 1,
-            MaxHp = 600,
+            MaxHp = 6000,
             ActivePads = 4,
             VlsSalvoCount = 0,
+            VlsMaxStock = 0,
+            VlsRechargeGameSec = 0,
+            VlsFireIntervalGameSec = 0,
             VlsDamage = 0,
             VlsRange = 0f,
             VlsRadius = 0f,
@@ -73,71 +79,66 @@ internal static class CarrierRules
         new()
         {
             Level = 2,
-            MaxHp = 1100,
+            MaxHp = 11000,
             ActivePads = 6,
-            VlsSalvoCount = 2,
-            VlsDamage = 145,
-            VlsRange = 19f,
-            VlsRadius = 2.5f,
-            VlsCooldown = 6.2f,
-            UpgradeCost = new[]
-            {
-                new CostItem(20373, 6), // 不锈钢板
-                new CostItem(20371, 6), // 集成电路
-                new CostItem(20381, 2), // 重型电机
-                new CostItem(26140, 4), // 强效土制炸药
-            }
+            VlsSalvoCount = 1,
+            VlsMaxStock = 6,
+            VlsRechargeGameSec = 7200,     // 游戏时间 2 小时（约 60 真实秒）恢复 1 枚
+            VlsFireIntervalGameSec = 1800, // 游戏时间 30 分钟（约 15 真实秒，并受 12 秒真实冷却保底）
+            VlsDamage = 480,
+            VlsRange = 26f,
+            VlsRadius = 4.5f,
+            VlsCooldown = 20f,
+            UpgradeCost = new[] { new CostItem(20004, 1) } // 临时测试：铁皮 ×1
         },
         new()
         {
             Level = 3,
-            MaxHp = 1800,
+            MaxHp = 18000,
             ActivePads = 8,
-            VlsSalvoCount = 4,
-            VlsDamage = 185,
-            VlsRange = 25f,
-            VlsRadius = 2.9f,
-            VlsCooldown = 5.2f,
-            UpgradeCost = new[]
-            {
-                new CostItem(9009, 2),  // 核心芯片
-                new CostItem(20378, 6), // 碳纤维板
-                new CostItem(20371, 8), // 集成电路
-                new CostItem(26140, 6), // 强效土制炸药
-            }
+            VlsSalvoCount = 1,
+            VlsMaxStock = 10,
+            VlsRechargeGameSec = 5400,     // 游戏时间 1.5 小时（约 45 真实秒）恢复 1 枚
+            VlsFireIntervalGameSec = 1800, // 游戏时间 30 分钟（约 15 真实秒，并受 12 秒真实冷却保底）
+            VlsDamage = 720,
+            VlsRange = 34f,
+            VlsRadius = 5.4f,
+            VlsCooldown = 16f,
+            UpgradeCost = new[] { new CostItem(20004, 1) } // 临时测试：铁皮 ×1
         }
     };
 
     private static readonly AmmoLevelSpec[] NormalSpecs =
     {
-        new() { Level = 1, Damage = 14, FireInterval = 0.35f, MaxAmmo = 24, ReloadSeconds = 2.6f },
-        new() { Level = 2, Damage = 20, FireInterval = 0.31f, MaxAmmo = 30, ReloadSeconds = 2.3f, UpgradeCost = new[] { new CostItem(26133, 10), new CostItem(20360, 2) } },
-        new() { Level = 3, Damage = 26, FireInterval = 0.27f, MaxAmmo = 36, ReloadSeconds = 2.0f, UpgradeCost = new[] { new CostItem(26133, 16), new CostItem(20360, 3), new CostItem(20382, 1) } },
-        new() { Level = 4, Damage = 32, FireInterval = 0.23f, MaxAmmo = 42, ReloadSeconds = 1.7f, UpgradeCost = new[] { new CostItem(26133, 22), new CostItem(20360, 4), new CostItem(20382, 1) } },
-        new() { Level = 5, Damage = 38, FireInterval = 0.20f, MaxAmmo = 48, ReloadSeconds = 1.4f, UpgradeCost = new[] { new CostItem(26133, 30), new CostItem(20360, 5), new CostItem(20382, 2) } },
+        new() { Level = 1, Damage = 24, FireInterval = 0.60f, MaxAmmo = 60,  ReloadSeconds = 7.5f },
+        new() { Level = 2, Damage = 34, FireInterval = 0.54f, MaxAmmo = 80,  ReloadSeconds = 6.8f, UpgradeCost = new[] { new CostItem(20004, 1) } }, // 临时测试：铁皮 ×1
+        new() { Level = 3, Damage = 45, FireInterval = 0.48f, MaxAmmo = 100, ReloadSeconds = 6.1f, UpgradeCost = new[] { new CostItem(20004, 1) } },
+        new() { Level = 4, Damage = 58, FireInterval = 0.42f, MaxAmmo = 120, ReloadSeconds = 5.4f, UpgradeCost = new[] { new CostItem(20004, 1) } },
+        new() { Level = 5, Damage = 72, FireInterval = 0.36f, MaxAmmo = 150, ReloadSeconds = 4.6f, UpgradeCost = new[] { new CostItem(20004, 1) } },
     };
 
     private static readonly AmmoLevelSpec[] ExplosiveSpecs =
     {
-        new() { Level = 1, Damage = 28, Radius = 1.8f, FireInterval = 1.15f, MaxAmmo = 8, ReloadSeconds = 3.4f },
-        new() { Level = 2, Damage = 39, Radius = 2.0f, FireInterval = 1.05f, MaxAmmo = 10, ReloadSeconds = 3.0f, UpgradeCost = new[] { new CostItem(26134, 2), new CostItem(20373, 2) } },
-        new() { Level = 3, Damage = 51, Radius = 2.2f, FireInterval = 0.95f, MaxAmmo = 12, ReloadSeconds = 2.7f, UpgradeCost = new[] { new CostItem(26134, 3), new CostItem(20373, 3) } },
-        new() { Level = 4, Damage = 63, Radius = 2.5f, FireInterval = 0.85f, MaxAmmo = 14, ReloadSeconds = 2.3f, UpgradeCost = new[] { new CostItem(26140, 2), new CostItem(20373, 4) } },
-        new() { Level = 5, Damage = 76, Radius = 2.8f, FireInterval = 0.75f, MaxAmmo = 16, ReloadSeconds = 2.0f, UpgradeCost = new[] { new CostItem(26140, 4), new CostItem(20373, 5) } },
+        new() { Level = 1, Damage = 54,  Radius = 2.0f, FireInterval = 1.80f, MaxAmmo = 6,  ReloadSeconds = 7.0f },
+        new() { Level = 2, Damage = 74,  Radius = 2.2f, FireInterval = 1.65f, MaxAmmo = 8,  ReloadSeconds = 6.2f, UpgradeCost = new[] { new CostItem(20004, 1) } }, // 临时测试：铁皮 ×1
+        new() { Level = 3, Damage = 96,  Radius = 2.4f, FireInterval = 1.50f, MaxAmmo = 10, ReloadSeconds = 5.5f, UpgradeCost = new[] { new CostItem(20004, 1) } },
+        new() { Level = 4, Damage = 120, Radius = 2.7f, FireInterval = 1.35f, MaxAmmo = 12, ReloadSeconds = 4.8f, UpgradeCost = new[] { new CostItem(20004, 1) } },
+        new() { Level = 5, Damage = 148, Radius = 3.0f, FireInterval = 1.20f, MaxAmmo = 15, ReloadSeconds = 4.2f, UpgradeCost = new[] { new CostItem(20004, 1) } },
     };
 
     private static readonly AmmoLevelSpec[] IncendiarySpecs =
     {
-        new() { Level = 1, Damage = 16, BurnDps = 12f, BurnSeconds = 4.0f, Radius = 1.8f, FireInterval = 1.05f, MaxAmmo = 10, ReloadSeconds = 3.2f },
-        new() { Level = 2, Damage = 22, BurnDps = 18f, BurnSeconds = 4.0f, Radius = 2.0f, FireInterval = 0.95f, MaxAmmo = 12, ReloadSeconds = 2.8f, UpgradeCost = new[] { new CostItem(20386, 1), new CostItem(20372, 2) } },
-        new() { Level = 3, Damage = 28, BurnDps = 24f, BurnSeconds = 4.0f, Radius = 2.2f, FireInterval = 0.85f, MaxAmmo = 15, ReloadSeconds = 2.5f, UpgradeCost = new[] { new CostItem(20386, 1), new CostItem(20372, 3), new CostItem(20371, 1) } },
-        new() { Level = 4, Damage = 34, BurnDps = 30f, BurnSeconds = 4.0f, Radius = 2.4f, FireInterval = 0.75f, MaxAmmo = 17, ReloadSeconds = 2.1f, UpgradeCost = new[] { new CostItem(20386, 2), new CostItem(20372, 4), new CostItem(20371, 2) } },
-        new() { Level = 5, Damage = 40, BurnDps = 36f, BurnSeconds = 4.0f, Radius = 2.6f, FireInterval = 0.65f, MaxAmmo = 20, ReloadSeconds = 1.8f, UpgradeCost = new[] { new CostItem(20386, 3), new CostItem(20372, 5), new CostItem(20371, 3) } },
+        new() { Level = 1, Damage = 32, BurnDps = 22f, BurnSeconds = 4.5f, Radius = 2.0f, FireInterval = 2.20f, MaxAmmo = 4,  ReloadSeconds = 6.5f },
+        new() { Level = 2, Damage = 44, BurnDps = 30f, BurnSeconds = 4.5f, Radius = 2.2f, FireInterval = 2.00f, MaxAmmo = 5,  ReloadSeconds = 5.8f, UpgradeCost = new[] { new CostItem(20004, 1) } }, // 临时测试：铁皮 ×1
+        new() { Level = 3, Damage = 58, BurnDps = 38f, BurnSeconds = 5.0f, Radius = 2.4f, FireInterval = 1.80f, MaxAmmo = 6,  ReloadSeconds = 5.2f, UpgradeCost = new[] { new CostItem(20004, 1) } },
+        new() { Level = 4, Damage = 74, BurnDps = 48f, BurnSeconds = 5.0f, Radius = 2.6f, FireInterval = 1.65f, MaxAmmo = 8,  ReloadSeconds = 4.6f, UpgradeCost = new[] { new CostItem(20004, 1) } },
+        new() { Level = 5, Damage = 92, BurnDps = 60f, BurnSeconds = 5.5f, Radius = 2.8f, FireInterval = 1.50f, MaxAmmo = 10, ReloadSeconds = 4.0f, UpgradeCost = new[] { new CostItem(20004, 1) } },
     };
 
     private static readonly Dictionary<int, string> FallbackItemNames = new()
     {
         [9009] = "核心芯片",
+        [20004] = "铁皮",
         [20312] = "钢化玻璃",
         [20360] = "精致铁皮",
         [20371] = "集成电路",

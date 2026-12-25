@@ -83,12 +83,6 @@ public sealed class AircraftCarrierPlugin : BasePlugin
         Register<AcFastTicker>();
         Register<CarrierController>();
         Register<DroneUnit>();
-        Register<VlsMissileFx>();
-        Register<DroneTracerFx>();
-        Register<DroneProjectileFx>();
-        Register<TransientSphereFx>();
-        Register<ShockwaveRingFx>();
-        Register<BurnFlameFx>();
     }
 
     private static void Register<T>() where T : class
@@ -130,6 +124,9 @@ internal static class WorldGeneration
             if (created && !_prev)
             {
                 _gen++;
+                CarrierCombatHelper.ClearAll();
+                VlsMissileFx.ClearAll();
+                DroneWeaponFx.ClearAll();
                 AircraftCarrierPlugin.SaveStore?.MergeMaxInto(Key);
             }
             _prev = created;
@@ -147,7 +144,10 @@ internal sealed class AcTicker : MonoBehaviour
     public void Update()
     {
         WorldGeneration.Poll();
-        CarrierCombatHelper.TickBurns(Time.deltaTime);
+        var dt = Time.deltaTime;
+        DroneWeaponFx.Tick(dt);
+        VlsMissileFx.Tick(dt);
+        CarrierCombatHelper.TickBurns(dt);
         CarrierSelectionHook.Tick();
         CarrierWebUi.Tick();
 
@@ -163,6 +163,11 @@ internal sealed class AcTicker : MonoBehaviour
         {
             try { DeviceModelHeal.HealModellessDevices(); } catch (Exception e) { AircraftCarrierPlugin.Trace("ticker Heal: " + e.Message); }
         }
+    }
+
+    public void LateUpdate()
+    {
+        DroneWeaponFx.LateTick();
     }
 }
 

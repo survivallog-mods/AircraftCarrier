@@ -35,6 +35,7 @@ internal static class CarrierMaterials
         if (ao != null) { m.SetTexture("_OcclusionMap", ao); m.EnableKeyword("_OCCLUSIONMAP"); }
         if (emission != null)
         {
+            m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
             m.SetTexture("_EmissionMap", emission);
             m.SetColor("_EmissionColor", emissionColor ?? new Color(0.25f, 0.92f, 1.0f) * 1.4f);
             m.EnableKeyword("_EMISSION");

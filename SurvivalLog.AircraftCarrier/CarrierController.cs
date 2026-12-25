@@ -1,11 +1,16 @@
 using System;
 using System.Collections.Generic;
+using GameCore.HotUpdate;
+using GameCore.HotUpdate.Battle.Logic;
+using GameCore.HotUpdate.Battle.Show;
+using Il2CppInterop.Runtime;
+using SurvivalLog.ModShared;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
 namespace SurvivalLog.AircraftCarrier;
 
-/// <summary>挂在每台航空母舰实例上的总控组件：管理存档进度、8 个机位无人机编队、甲板战术灯与 VLS 垂发导弹。</summary>
+/// <summary>挂在每台航空母舰实例上的总控组件：管理存档进度、8 架无人机编队与按游戏时钟恢复的 VLS 战略垂发导弹。</summary>
 internal sealed class CarrierController : MonoBehaviour
 {
     internal static readonly List<CarrierController> AllCarriers = new();
@@ -17,20 +22,41 @@ internal sealed class CarrierController : MonoBehaviour
     private readonly Transform[] _padAnchors = new Transform[CarrierRules.MaxDronePads];
     private readonly List<Transform> _vlsMuzzles = new();
     private readonly DroneUnit[] _drones = new DroneUnit[CarrierRules.MaxDronePads];
-
-    private float _vlsCd = 2.0f;
-    private int _pendingSalvo;
-    private float _salvoTimer;
-    private int _vlsMuzzleIdx;
-    private bool _init, _fleetSpawned;
+    private Transform _spotFwdTr, _spotFwdTgt, _spotAftTr, _spotAftTgt;
+    private Light _spotFwdLight, _spotAftLight;
+    private int _vlsMuzzleIdx, _lastGameSec = -1, _lastFireGameSec = -999999;
+    private float _fallbackGameSec, _scanCd = 1.0f, _durCheckCd = 0.25f, _lightCheckCd, _vlsRealCd, _saveFlushCd;
+    private bool _init, _fleetSpawned, _lightsBuilt, _saveDirty;
 
     public CarrierController(IntPtr p) : base(p) { }
     public CarrierController() { }
 
+    internal int VlsStock
+    {
+        get
+        {
+            var tier = CarrierRules.GetTier(SaveData.Level);
+            if (tier.VlsMaxStock <= 0) return 0;
+            if (SaveData.VlsStock < 0) SaveData.VlsStock = tier.VlsMaxStock;
+            return Math.Clamp(SaveData.VlsStock, 0, tier.VlsMaxStock);
+        }
+    }
+
+    internal int VlsNextRechargeMinutes
+    {
+        get
+        {
+            var tier = CarrierRules.GetTier(SaveData.Level);
+            if (tier.VlsMaxStock <= 0 || tier.VlsRechargeGameSec <= 0 || VlsStock >= tier.VlsMaxStock) return 0;
+            var remSec = Math.Max(0, tier.VlsRechargeGameSec - SaveData.VlsRechargeAccSec);
+            return Math.Max(1, (int)Math.Ceiling(remSec / 60.0));
+        }
+    }
+
     internal void Initialize()
     {
         CacheAnchors();
-        AttachDeckFloodlight();
+        SetupNightLights();
         if (!AllCarriers.Contains(this)) AllCarriers.Add(this);
         _init = true;
         TryActivateAtWorldPosition();
@@ -41,78 +67,26 @@ internal sealed class CarrierController : MonoBehaviour
         if (logicId == 0) return;
         LogicInstanceId = logicId;
         TryActivateAtWorldPosition();
+        SyncDurability();
     }
 
-    internal DroneUnit GetDrone(int padIndex)
-    {
-        if (padIndex < 0 || padIndex >= _drones.Length) return null;
-        return _drones[padIndex];
-    }
-
-    private void AttachDeckFloodlight()
-    {
-        if (transform.Find("AC_DeckFloodlight_0") != null) return;
-        try
-        {
-            var rig = new[]
-            {
-                (new Vector3(-1.45f, 2.05f, 0.85f), new Vector3(-1.45f, 0.85f, -0.05f)),
-                (new Vector3(0.0f, 2.05f, 0.85f), new Vector3(-0.05f, 0.85f, -0.05f)),
-                (new Vector3(1.55f, 2.15f, 0.48f), new Vector3(1.30f, 0.85f, -0.05f)),
-            };
-            for (var i = 0; i < rig.Length; i++)
-            {
-                var (pos, look) = rig[i];
-                var go = new GameObject($"AC_DeckFloodlight_{i}");
-                go.transform.SetParent(transform, false);
-                go.transform.localPosition = pos;
-                go.transform.LookAt(transform.TransformPoint(look));
-                var l = go.AddComponent<Light>();
-                l.type = LightType.Spot;
-                l.spotAngle = 116f;
-                l.innerSpotAngle = 66f;
-                l.range = 6.5f;
-                l.intensity = 5.2f;
-                l.color = new Color(0.90f, 0.95f, 1.0f);
-                l.shadows = LightShadows.None;
-            }
-
-            // 桅杆顶部微型红航标点（无散光点光源）
-            var mast = transform.Find("Mast_Tip");
-            if (mast != null)
-            {
-                var dot = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                dot.name = "AC_MastBeacon";
-                var col = dot.GetComponent<Collider>();
-                if (col != null) Object.Destroy(col);
-                dot.transform.SetParent(mast, false);
-                dot.transform.localPosition = new Vector3(0f, 0.03f, 0f);
-                dot.transform.localScale = Vector3.one * 0.038f;
-                var bm = CarrierMaterials.CreateUnlit("AC_MastBeaconMat", new Color(1.0f, 0.22f, 0.16f));
-                if (bm != null) dot.GetComponent<MeshRenderer>().sharedMaterial = bm;
-            }
-        }
-        catch (Exception e)
-        {
-            AircraftCarrierPlugin.Trace("[AC] floodlight: " + e.Message);
-        }
-    }
+    internal DroneUnit GetDrone(int padIndex) => padIndex >= 0 && padIndex < _drones.Length ? _drones[padIndex] : null;
 
     private void TryActivateAtWorldPosition()
     {
         var p = transform.position;
         if (p.sqrMagnitude < 0.01f) return;
 
-        var rx = Mathf.RoundToInt(p.x);
-        var rz = Mathf.RoundToInt(p.z);
-        var newKey = $"{CarrierConfig.Id}#{rx},{rz}";
+        var newKey = $"{CarrierConfig.Id}#{Mathf.RoundToInt(p.x)},{Mathf.RoundToInt(p.z)}";
 
         if (!_fleetSpawned)
         {
             SaveKey = newKey;
             _fleetSpawned = true;
+            SyncVlsStockInit();
             SyncFleet();
-            AircraftCarrierPlugin.Trace($"[AC] carrier activated key={SaveKey} logicId={LogicInstanceId} pos={p}");
+            SyncDurability();
+            AircraftCarrierPlugin.Trace($"[AC] carrier activated key={SaveKey} logicId={LogicInstanceId} pos={p} vls={VlsStock}");
             return;
         }
 
@@ -124,6 +98,8 @@ internal sealed class CarrierController : MonoBehaviour
             {
                 var target = store.GetOrNew(slot, newKey);
                 target.Level = oldData.Level;
+                target.VlsStock = oldData.VlsStock;
+                target.VlsRechargeAccSec = oldData.VlsRechargeAccSec;
                 for (var i = 0; i < CarrierRules.MaxDronePads; i++)
                     target.Drones[i] = oldData.Drones[i].Clone();
                 store.Remove(slot, SaveKey);
@@ -132,6 +108,14 @@ internal sealed class CarrierController : MonoBehaviour
             }
             SaveKey = newKey;
         }
+    }
+
+    private void SyncVlsStockInit()
+    {
+        var tier = CarrierRules.GetTier(SaveData.Level);
+        if (tier.VlsMaxStock <= 0) { SaveData.VlsStock = 0; SaveData.VlsRechargeAccSec = 0; return; }
+        if (SaveData.VlsStock < 0) SaveData.VlsStock = tier.VlsMaxStock;
+        else if (SaveData.VlsStock > tier.VlsMaxStock) SaveData.VlsStock = tier.VlsMaxStock;
     }
 
     internal bool TryUpgradeCarrier(out string message)
@@ -146,11 +130,15 @@ internal sealed class CarrierController : MonoBehaviour
             return false;
         }
         data.Level = next.Level;
+        data.VlsStock = next.VlsMaxStock;
+        data.VlsRechargeAccSec = 0;
+        _lastFireGameSec = -999999;
         AircraftCarrierPlugin.SaveProgress();
         SyncFleet();
-        message = $"航母升至 Lv{next.Level}！已启用 {next.ActivePads} 架无人机";
+        SyncDurability();
+        message = $"航母升至 Lv{next.Level}！耐久上限 {next.MaxHp} · 已启用 {next.ActivePads} 架无人机 · 导弹弹仓 {next.VlsMaxStock} 枚";
         CarrierInventory.Pop(message);
-        AircraftCarrierPlugin.Trace($"[AC] carrier {SaveKey} upgraded -> Lv{next.Level}");
+        AircraftCarrierPlugin.Trace($"[AC] carrier {SaveKey} upgraded -> Lv{next.Level} hp={next.MaxHp}");
         return true;
     }
 
@@ -158,19 +146,11 @@ internal sealed class CarrierController : MonoBehaviour
     {
         var data = SaveData;
         var tier = CarrierRules.GetTier(data.Level);
-        if (padIndex < 0 || padIndex >= tier.ActivePads)
-        {
-            message = "该机位尚未解锁";
-            return false;
-        }
+        if (padIndex < 0 || padIndex >= tier.ActivePads) { message = "该机位尚未解锁"; return false; }
         var dData = data.GetDrone(padIndex);
         var ammo = dData.CurrentAmmo;
         var next = CarrierRules.GetNextAmmoSpec(ammo, dData.GetLevel(ammo));
-        if (next == null)
-        {
-            message = $"{CarrierRules.AmmoName(ammo)} 已达满级（Lv5）";
-            return false;
-        }
+        if (next == null) { message = $"{CarrierRules.AmmoName(ammo)} 已达满级（Lv5）"; return false; }
         if (!CarrierInventory.TryConsume(next.UpgradeCost))
         {
             message = "材料不足，无法升级该弹种";
@@ -206,7 +186,7 @@ internal sealed class CarrierController : MonoBehaviour
         for (var i = 0; i < CarrierRules.MaxDronePads; i++)
         {
             var pad = _padAnchors[i];
-            var homePos = pad != null ? pad.position : transform.position + new Vector3(-2.03f + (i % 4) * 0.98f, 0.842f, i < 4 ? -0.36f : 0.36f);
+            var homePos = pad != null ? pad.position : transform.position + new Vector3(-2.03f + (i % 4) * 0.98f, 0.50f, i < 4 ? -0.36f : 0.36f);
             var homeRot = transform.rotation * Quaternion.Euler(0f, -90f, 0f);
             if (i < tier.ActivePads)
             {
@@ -245,43 +225,238 @@ internal sealed class CarrierController : MonoBehaviour
             if (pad != null) d.SyncHome(pad.position, transform.rotation * Quaternion.Euler(0f, -90f, 0f));
         }
 
+        // 每 1.5s 校验一次真实耐久，防止游戏「工事加固对账」延迟把 Lv2/Lv3 上限钳回 6000
+        _durCheckCd -= Time.unscaledDeltaTime;
+        if (_durCheckCd <= 0f) { _durCheckCd = 1.5f; SyncDurability(); }
+
+        // 自动感应昼夜环境光：夜晚开启甲板探照光影，白天自动柔和收暗不发白
+        _lightCheckCd -= Time.unscaledDeltaTime;
+        if (_lightCheckCd <= 0f) { _lightCheckCd = 0.6f; UpdateDeckFloodLights(); }
+
+        if (_saveDirty) { _saveFlushCd -= Time.unscaledDeltaTime; if (_saveFlushCd <= 0f) { _saveDirty = false; AircraftCarrierPlugin.SaveProgress(); } }
+
         TickVls(Time.deltaTime);
+    }
+
+    internal void GetLiveDurability(out int cur, out int max)
+    {
+        var tierMax = CarrierRules.GetTier(SaveData.Level).MaxHp;
+        cur = tierMax; max = tierMax;
+        try
+        {
+            var dur = GetDurabilityComponent(ResolveLogicFurniture());
+            if (dur != null && dur.MaxDurability > 0) { cur = dur.CurrentDurability; max = dur.MaxDurability; }
+        }
+        catch { }
+    }
+
+    internal void SyncDurability()
+    {
+        try
+        {
+            var f = ResolveLogicFurniture();
+            var dur = GetDurabilityComponent(f);
+            if (f == null || dur == null) return;
+
+            var wantMax = CarrierRules.GetTier(SaveData.Level).MaxHp;
+            // 同步对齐官方配置表的 FurnitureHPMax，使官方「工事加固对账」认可高阶上限不再钳回 6000
+            SyncConfigHpCeiling(wantMax);
+
+            var oldMax = dur.MaxDurability;
+            var oldCur = dur.CurrentDurability;
+            if (oldMax == wantMax) return;
+
+            var delta = Math.Max(0, wantMax - oldMax);
+            var newCur = oldMax <= 0 ? wantMax : Math.Clamp(oldCur + delta, 1, wantMax);
+            dur.SetMaxDurability(wantMax);
+            dur.SetCurrentDurability(newCur);
+
+            try { dur.CheckAndNotifyHeadBarVisibility(); } catch { }
+            try
+            {
+                if (BaseSingleton<BattleShowWorld>.IsInstanceCreated)
+                {
+                    var amm = BaseSingleton<BattleShowWorld>.Instance?._AgentModelManager;
+                    var model = amm?.GetAgentModel(f.ShowInstanceId) ?? amm?.GetAgentModelByLogicInstanceId(f.InstanceId);
+                    model?.Furniture_ShowHeadBar(newCur, wantMax, dur.HeadBarShieldValue);
+                }
+            }
+            catch { }
+
+            AircraftCarrierPlugin.Trace($"[AC] durability synced {oldCur}/{oldMax} -> {newCur}/{wantMax} (Lv{SaveData.Level} id={f.InstanceId})");
+        }
+        catch (Exception e) { AircraftCarrierPlugin.Trace("[AC] SyncDurability: " + e.Message); }
+    }
+
+    private static void SyncConfigHpCeiling(int wantMax)
+    {
+        try
+        {
+            var dict = BagTable.Cm()?._Config_Furniture_Dict;
+            if (dict == null || !dict.TryGetValue(CarrierConfig.Id, out var cfg) || cfg == null) return;
+            var top = wantMax;
+            for (var i = 0; i < AllCarriers.Count; i++)
+            {
+                var c = AllCarriers[i];
+                if (c == null) continue;
+                var hp = CarrierRules.GetTier(c.SaveData.Level).MaxHp;
+                if (hp > top) top = hp;
+            }
+            if (cfg.FurnitureHPMax < top) { cfg.FurnitureHPMax = top; cfg.FurnitureHP = top; }
+        }
+        catch { }
+    }
+
+    private void SetupNightLights()
+    {
+        if (_lightsBuilt) return;
+        _lightsBuilt = true;
+        static Light AddSpot(Transform anchor, Transform target, Color color, float angle, float inner, float range, float intensity)
+        {
+            if (anchor == null || target == null) return null;
+            anchor.LookAt(target.position);
+            var l = anchor.GetComponent<Light>();
+            if (l == null) l = anchor.gameObject.AddComponent<Light>();
+            l.type = UnityEngine.LightType.Spot;
+            l.color = color;
+            l.spotAngle = angle;
+            l.innerSpotAngle = inner;
+            l.range = range;
+            l.intensity = intensity;
+            l.shadows = LightShadows.None;
+            return l;
+        }
+        // 纯真实 Unity 聚光灯打在干净舰体与甲板上，自然出光影层次，绝不贴假灯泡/灯带
+        _spotFwdLight = AddSpot(_spotFwdTr, _spotFwdTgt, new Color(1.0f, 0.96f, 0.90f), 92f, 46f, 6.8f, 3.8f);
+        _spotAftLight = AddSpot(_spotAftTr, _spotAftTgt, new Color(1.0f, 0.92f, 0.80f), 86f, 42f, 5.6f, 3.0f);
+        UpdateDeckFloodLights();
+    }
+
+    private void UpdateDeckFloodLights()
+    {
+        if (_spotFwdLight == null && _spotAftLight == null) return;
+        var amb = Mathf.Max(RenderSettings.ambientLight.grayscale, RenderSettings.ambientSkyColor.grayscale);
+        var sunInt = RenderSettings.sun != null ? RenderSettings.sun.intensity : 0f;
+        var daylight = Mathf.Clamp01(Mathf.Max(amb * 1.25f, sunInt * 0.55f));
+        var mul = Mathf.Lerp(1.05f, 0.12f, daylight);
+        if (_spotFwdLight != null)
+        {
+            if (_spotFwdTr != null && _spotFwdTgt != null) _spotFwdTr.LookAt(_spotFwdTgt.position);
+            _spotFwdLight.intensity = 3.8f * mul;
+        }
+        if (_spotAftLight != null)
+        {
+            if (_spotAftTr != null && _spotAftTgt != null) _spotAftTr.LookAt(_spotAftTgt.position);
+            _spotAftLight.intensity = 3.0f * mul;
+        }
+    }
+
+    private Furniture ResolveLogicFurniture()
+    {
+        if (!BaseSingleton<BattleLogicWorld>.IsInstanceCreated) return null;
+        var all = BaseSingleton<BattleLogicWorld>.Instance?._AgentManager?.GetAllAgent();
+        if (all == null) return null;
+
+        Furniture nearest = null;
+        var bestD2 = 6.25f; // 2.5m 半径内最近匹配
+        var myPos = transform.position;
+        var tcType = Il2CppType.From(typeof(TransformComponent));
+
+        for (var i = 0; i < all.Count; i++)
+        {
+            var a = all[i];
+            if (a == null || a.IsDead) continue;
+            var f = a.TryCast<Furniture>();
+            if (f == null || f.AgentConfigId != CarrierConfig.Id) continue;
+            if (LogicInstanceId != 0 && f.InstanceId == LogicInstanceId) return f;
+
+            var dict = f.agentComponentDictionary;
+            if (dict == null || !dict.TryGetValue(tcType, out var raw)) continue;
+            var tc = raw?.TryCast<TransformComponent>();
+            if (tc == null) continue;
+            var dx = tc.Position.x - myPos.x;
+            var dz = tc.Position.z - myPos.z;
+            var d2 = dx * dx + dz * dz;
+            if (d2 < bestD2) { bestD2 = d2; nearest = f; }
+        }
+
+        if (nearest != null && LogicInstanceId == 0) LogicInstanceId = nearest.InstanceId;
+        return nearest;
+    }
+
+    private static FurnitureDurabilityComponent GetDurabilityComponent(Furniture f)
+    {
+        if (f == null) return null;
+        var dict = f.agentComponentDictionary;
+        if (dict == null) return null;
+        return dict.TryGetValue(Il2CppType.From(typeof(FurnitureDurabilityComponent)), out var raw)
+            ? raw?.TryCast<FurnitureDurabilityComponent>() : null;
+    }
+
+    private int ReadGameTotalSeconds(float dt)
+    {
+        try
+        {
+            if (BaseSingleton<BattleLogicWorld>.IsInstanceCreated)
+            {
+                var tm = BaseSingleton<BattleLogicWorld>.Instance?._GameTimeManager;
+                if (tm != null) return tm.GetTotalSeconds();
+            }
+        }
+        catch { }
+        _fallbackGameSec += dt * 36f;
+        return (int)_fallbackGameSec;
     }
 
     private void TickVls(float dt)
     {
         if (AircraftCarrierPlugin.VlsEnabled != null && !AircraftCarrierPlugin.VlsEnabled.Value) return;
         var tier = CarrierRules.GetTier(SaveData.Level);
-        if (tier.VlsSalvoCount <= 0) return;
+        if (tier.VlsMaxStock <= 0) return;
+        SyncVlsStockInit();
 
-        if (_pendingSalvo > 0)
+        var nowSec = ReadGameTotalSeconds(dt);
+        if (_lastGameSec < 0) { _lastGameSec = nowSec; return; }
+        var deltaGameSec = nowSec - _lastGameSec;
+        if (deltaGameSec > 0)
         {
-            _salvoTimer -= dt;
-            if (_salvoTimer <= 0f)
+            _lastGameSec = nowSec;
+            if (SaveData.VlsStock < tier.VlsMaxStock && tier.VlsRechargeGameSec > 0)
             {
-                _salvoTimer = 0.25f;
-                FireOneVls(tier);
-                _pendingSalvo--;
+                SaveData.VlsRechargeAccSec += deltaGameSec;
+                var gained = SaveData.VlsRechargeAccSec / tier.VlsRechargeGameSec;
+                if (gained > 0)
+                {
+                    SaveData.VlsStock = Math.Min(tier.VlsMaxStock, SaveData.VlsStock + gained);
+                    SaveData.VlsRechargeAccSec = SaveData.VlsStock >= tier.VlsMaxStock
+                        ? 0
+                        : SaveData.VlsRechargeAccSec % tier.VlsRechargeGameSec;
+                    MarkSaveDirty();
+                }
             }
-            return;
+            else SaveData.VlsRechargeAccSec = 0;
         }
+        else if (deltaGameSec < 0) _lastGameSec = nowSec;
 
-        _vlsCd -= dt;
-        if (_vlsCd > 0f) return;
-        var target = CarrierWorldCache.FindNearest(transform.position, tier.VlsRange, out _);
-        if (target == null) { _vlsCd = 0.6f; return; }
-        _pendingSalvo = tier.VlsSalvoCount;
-        _salvoTimer = 0f;
-        _vlsCd = tier.VlsCooldown;
-    }
+        if (_vlsRealCd > 0f) _vlsRealCd = Mathf.Max(0f, _vlsRealCd - Time.unscaledDeltaTime);
+        if (SaveData.VlsStock <= 0 || _vlsRealCd > 0f) return;
+        if (nowSec - _lastFireGameSec < tier.VlsFireIntervalGameSec) return;
 
-    private void FireOneVls(CarrierTierSpec tier)
-    {
+        _scanCd -= dt;
+        if (_scanCd > 0f) return;
+        _scanCd = 0.6f;
+
         var target = CarrierWorldCache.FindNearest(transform.position, tier.VlsRange, out var targetPos);
         if (target == null) return;
+
+        SaveData.VlsStock = Math.Max(0, SaveData.VlsStock - 1);
+        _lastFireGameSec = nowSec;
+        _vlsRealCd = 12f;
+        MarkSaveDirty();
+
         var muzzlePos = _vlsMuzzles.Count > 0
             ? _vlsMuzzles[_vlsMuzzleIdx++ % _vlsMuzzles.Count].position
-            : transform.position + new Vector3(0.85f, 0.90f, -0.18f);
+            : transform.position + new Vector3(0.46f, 0.55f, 0.58f);
         VlsMissileFx.Launch(muzzlePos, target, targetPos, tier.VlsDamage, tier.VlsRadius);
     }
 
@@ -295,11 +470,18 @@ internal sealed class CarrierController : MonoBehaviour
                 _padAnchors[idx - 1] = t;
             else if (t.name.StartsWith("VlsMuzzle_"))
                 _vlsMuzzles.Add(t);
+            else if (t.name == "Light_DeckSpotFwd")        _spotFwdTr = t;
+            else if (t.name == "Light_DeckSpotFwd_Target") _spotFwdTgt = t;
+            else if (t.name == "Light_DeckSpotAft")        _spotAftTr = t;
+            else if (t.name == "Light_DeckSpotAft_Target") _spotAftTgt = t;
         }
     }
 
+    private void MarkSaveDirty() { if (!_saveDirty) { _saveDirty = true; _saveFlushCd = 8f; } }
+
     public void OnDestroy()
     {
+        if (_saveDirty) { _saveDirty = false; AircraftCarrierPlugin.SaveProgress(); }
         AllCarriers.Remove(this);
         for (var i = 0; i < _drones.Length; i++)
         {

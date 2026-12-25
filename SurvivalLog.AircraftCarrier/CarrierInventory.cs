@@ -10,6 +10,8 @@ namespace SurvivalLog.AircraftCarrier;
 /// <summary>背包材料查询、批量扣料、物品中文名与飘字封装。</summary>
 internal static class CarrierInventory
 {
+    private static readonly Dictionary<int, string> NameCache = new();
+
     private static ItemManager Im() =>
         BaseSingleton<BattleLogicWorld>.IsInstanceCreated ? BaseSingleton<BattleLogicWorld>.Instance?._ItemManager : null;
 
@@ -25,13 +27,14 @@ internal static class CarrierInventory
 
     internal static string GetName(int itemConfigId)
     {
+        if (NameCache.TryGetValue(itemConfigId, out var cached)) return cached;
         try
         {
             var dict = BagTable.Cm()?._Config_Item_Dict;
             if (dict != null && dict.TryGetValue(itemConfigId, out var row) && row != null)
             {
                 var n = row.ItemName_Local ?? row.ItemName;
-                if (!string.IsNullOrEmpty(n)) return n;
+                if (!string.IsNullOrEmpty(n)) { NameCache[itemConfigId] = n; return n; }
             }
         }
         catch { }
