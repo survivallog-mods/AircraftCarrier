@@ -5,7 +5,7 @@ using Object = UnityEngine.Object;
 
 namespace SurvivalLog.AircraftCarrier;
 
-/// <summary>VLS 垂发追踪导弹：垂直点火爬升 → 高空弯弧追踪目标 → 俯冲范围爆炸。</summary>
+/// <summary>VLS 垂发追踪导弹：发射井烟柱点火 → 尾焰高空追踪 → 多层重型爆炸。</summary>
 internal sealed class VlsMissileFx : MonoBehaviour
 {
     private Zombie _target;
@@ -13,6 +13,7 @@ internal sealed class VlsMissileFx : MonoBehaviour
     private float _elapsed, _duration, _arcHeight, _radius, _smokeAcc;
     private int _damage;
     private bool _launched, _detonated;
+    private Transform _exhaustFlare;
 
     public VlsMissileFx(IntPtr p) : base(p) { }
     public VlsMissileFx() { }
@@ -38,9 +39,21 @@ internal sealed class VlsMissileFx : MonoBehaviour
             go.name = "AC_VlsMissile";
             go.transform.position = muzzlePos;
             go.transform.rotation = Quaternion.LookRotation(Vector3.up);
-            go.transform.localScale *= 1.45f;
+            go.transform.localScale *= 1.55f;
+
+            // 尾焰高亮光核
+            var flare = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            flare.name = "AC_TailFlare";
+            var fc = flare.GetComponent<Collider>();
+            if (fc != null) Object.Destroy(fc);
+            flare.transform.SetParent(go.transform, false);
+            flare.transform.localPosition = new Vector3(0f, 0f, -0.28f);
+            flare.transform.localScale = new Vector3(0.11f, 0.11f, 0.24f);
+            var fm = CarrierMaterials.CreateUnlit("AC_TailFlareMat", new Color(1.0f, 0.78f, 0.25f));
+            if (fm != null) flare.GetComponent<MeshRenderer>().sharedMaterial = fm;
 
             var m = go.AddComponent<VlsMissileFx>();
+            m._exhaustFlare = flare.transform;
             m.Init(muzzlePos, target, targetPos, damage, radius);
         }
         catch (Exception e)
@@ -58,9 +71,13 @@ internal sealed class VlsMissileFx : MonoBehaviour
         _radius = radius;
         var dist = Vector3.Distance(startPos, targetPos);
         _duration = Mathf.Clamp(dist / 10.5f + 0.55f, 1.0f, 2.2f);
-        _arcHeight = Mathf.Clamp(4.8f + dist * 0.25f, 5.2f, 9.5f);
+        _arcHeight = Mathf.Clamp(5.0f + dist * 0.25f, 5.4f, 9.8f);
         _launched = true;
-        DroneWeaponFx.SpawnSmokePuff(startPos + Vector3.up * 0.1f, 0.18f, 0.65f, 0.55f);
+
+        // 垂发井点火白烟柱与火光
+        DroneWeaponFx.SpawnMuzzleFlash(startPos + Vector3.up * 0.12f, new Color(1f, 0.80f, 0.36f, 0.95f), 0.55f);
+        DroneWeaponFx.SpawnSmokePuff(startPos + Vector3.up * 0.16f, 0.22f, 0.85f, 0.75f);
+        DroneWeaponFx.SpawnSmokePuff(startPos + Vector3.up * 0.55f, 0.18f, 0.65f, 0.60f);
     }
 
     public void Update()
@@ -84,11 +101,17 @@ internal sealed class VlsMissileFx : MonoBehaviour
         if (dir.sqrMagnitude > 0.0001f) transform.rotation = Quaternion.LookRotation(dir.normalized);
         transform.position = pos;
 
+        if (_exhaustFlare != null)
+        {
+            var p = 0.85f + 0.35f * Mathf.Sin(_elapsed * 42f);
+            _exhaustFlare.localScale = new Vector3(0.11f * p, 0.11f * p, 0.26f * p);
+        }
+
         _smokeAcc += dt;
-        if (_smokeAcc >= 0.04f)
+        if (_smokeAcc >= 0.032f)
         {
             _smokeAcc = 0f;
-            DroneWeaponFx.SpawnSmokePuff(pos - transform.forward * 0.25f, 0.10f, 0.36f, 0.35f);
+            DroneWeaponFx.SpawnSmokePuff(pos - transform.forward * 0.28f, 0.11f, 0.42f, 0.45f);
         }
 
         if (t >= 1f) Detonate();
@@ -98,7 +121,7 @@ internal sealed class VlsMissileFx : MonoBehaviour
     {
         _detonated = true;
         CarrierCombatHelper.DamageArea(_lastTargetPos, _radius, _damage, 0.55f);
-        DroneWeaponFx.SpawnExplosion(_lastTargetPos, _radius, new Color(1.0f, 0.42f, 0.08f, 0.68f));
+        DroneWeaponFx.SpawnExplosion(_lastTargetPos, _radius, new Color(1.0f, 0.40f, 0.06f, 0.72f), large: true);
         Object.Destroy(gameObject);
     }
 }

@@ -5,7 +5,7 @@ using Object = UnityEngine.Object;
 
 namespace SurvivalLog.AircraftCarrier;
 
-/// <summary>挂在每台航空母舰实例上的总控组件：管理存档进度、6 个机位无人机编队、甲板战术灯与 VLS 垂发导弹。</summary>
+/// <summary>挂在每台航空母舰实例上的总控组件：管理存档进度、8 个机位无人机编队、甲板战术灯与 VLS 垂发导弹。</summary>
 internal sealed class CarrierController : MonoBehaviour
 {
     internal static readonly List<CarrierController> AllCarriers = new();
@@ -23,7 +23,6 @@ internal sealed class CarrierController : MonoBehaviour
     private float _salvoTimer;
     private int _vlsMuzzleIdx;
     private bool _init, _fleetSpawned;
-    private Vector3 _lastCellPos;
 
     public CarrierController(IntPtr p) : base(p) { }
     public CarrierController() { }
@@ -52,21 +51,46 @@ internal sealed class CarrierController : MonoBehaviour
 
     private void AttachDeckFloodlight()
     {
-        if (transform.Find("AC_DeckFloodlight") != null) return;
+        if (transform.Find("AC_DeckFloodlight_0") != null) return;
         try
         {
-            var go = new GameObject("AC_DeckFloodlight");
-            go.transform.SetParent(transform, false);
-            go.transform.localPosition = new Vector3(0.72f, 2.08f, 0.38f);
-            go.transform.LookAt(transform.TransformPoint(new Vector3(-0.42f, 0.85f, 0.0f)));
-            var l = go.AddComponent<Light>();
-            l.type = LightType.Spot;
-            l.spotAngle = 108f;
-            l.innerSpotAngle = 62f;
-            l.range = 5.8f;
-            l.intensity = 3.2f;
-            l.color = new Color(0.90f, 0.95f, 1.0f);
-            l.shadows = LightShadows.None;
+            var rig = new[]
+            {
+                (new Vector3(-1.45f, 2.05f, 0.85f), new Vector3(-1.45f, 0.85f, -0.05f)),
+                (new Vector3(0.0f, 2.05f, 0.85f), new Vector3(-0.05f, 0.85f, -0.05f)),
+                (new Vector3(1.55f, 2.15f, 0.48f), new Vector3(1.30f, 0.85f, -0.05f)),
+            };
+            for (var i = 0; i < rig.Length; i++)
+            {
+                var (pos, look) = rig[i];
+                var go = new GameObject($"AC_DeckFloodlight_{i}");
+                go.transform.SetParent(transform, false);
+                go.transform.localPosition = pos;
+                go.transform.LookAt(transform.TransformPoint(look));
+                var l = go.AddComponent<Light>();
+                l.type = LightType.Spot;
+                l.spotAngle = 116f;
+                l.innerSpotAngle = 66f;
+                l.range = 6.5f;
+                l.intensity = 5.2f;
+                l.color = new Color(0.90f, 0.95f, 1.0f);
+                l.shadows = LightShadows.None;
+            }
+
+            // 桅杆顶部微型红航标点（无散光点光源）
+            var mast = transform.Find("Mast_Tip");
+            if (mast != null)
+            {
+                var dot = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                dot.name = "AC_MastBeacon";
+                var col = dot.GetComponent<Collider>();
+                if (col != null) Object.Destroy(col);
+                dot.transform.SetParent(mast, false);
+                dot.transform.localPosition = new Vector3(0f, 0.03f, 0f);
+                dot.transform.localScale = Vector3.one * 0.038f;
+                var bm = CarrierMaterials.CreateUnlit("AC_MastBeaconMat", new Color(1.0f, 0.22f, 0.16f));
+                if (bm != null) dot.GetComponent<MeshRenderer>().sharedMaterial = bm;
+            }
         }
         catch (Exception e)
         {
@@ -77,7 +101,7 @@ internal sealed class CarrierController : MonoBehaviour
     private void TryActivateAtWorldPosition()
     {
         var p = transform.position;
-        if (p.sqrMagnitude < 0.01f && LogicInstanceId == 0) return;
+        if (p.sqrMagnitude < 0.01f) return;
 
         var rx = Mathf.RoundToInt(p.x);
         var rz = Mathf.RoundToInt(p.z);
@@ -86,14 +110,13 @@ internal sealed class CarrierController : MonoBehaviour
         if (!_fleetSpawned)
         {
             SaveKey = newKey;
-            _lastCellPos = new Vector3(rx, 0f, rz);
             _fleetSpawned = true;
             SyncFleet();
             AircraftCarrierPlugin.Trace($"[AC] carrier activated key={SaveKey} logicId={LogicInstanceId} pos={p}");
             return;
         }
 
-        if (newKey != SaveKey && p.sqrMagnitude > 0.01f)
+        if (newKey != SaveKey)
         {
             var slot = WorldGeneration.Key;
             var store = AircraftCarrierPlugin.SaveStore;
@@ -108,7 +131,6 @@ internal sealed class CarrierController : MonoBehaviour
                 AircraftCarrierPlugin.Trace($"[AC] carrier relocated {SaveKey} -> {newKey}");
             }
             SaveKey = newKey;
-            _lastCellPos = new Vector3(rx, 0f, rz);
         }
     }
 
@@ -184,7 +206,7 @@ internal sealed class CarrierController : MonoBehaviour
         for (var i = 0; i < CarrierRules.MaxDronePads; i++)
         {
             var pad = _padAnchors[i];
-            var homePos = pad != null ? pad.position : transform.position + new Vector3(-1f + (i % 3) * 0.54f, 0.85f, i < 3 ? -0.33f : 0.37f);
+            var homePos = pad != null ? pad.position : transform.position + new Vector3(-2.03f + (i % 4) * 0.98f, 0.842f, i < 4 ? -0.36f : 0.36f);
             var homeRot = transform.rotation * Quaternion.Euler(0f, -90f, 0f);
             if (i < tier.ActivePads)
             {
@@ -192,7 +214,7 @@ internal sealed class CarrierController : MonoBehaviour
                 {
                     var dgo = Object.Instantiate(droneTpl)?.TryCast<GameObject>();
                     if (dgo == null) continue;
-                    dgo.name = $"AC_Drone_{i + 1:02d}";
+                    dgo.name = $"AC_Drone_{i + 1:00}";
                     var unit = dgo.AddComponent<DroneUnit>();
                     unit.Init(this, i, homePos, homeRot);
                     _drones[i] = unit;

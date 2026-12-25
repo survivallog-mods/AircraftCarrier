@@ -15,7 +15,7 @@ internal static class CarrierModelSupply
 {
     private const string BundleResource = "SurvivalLog.AircraftCarrier.Resources.aircraftcarrier_assets";
     private static readonly DeviceModel.Shape CarrierShape =
-        new(new Vector3(4.13f, 1.95f, 1.90f), new Vector3(0f, 0.975f, 0f), 2.35f, 0.95f);
+        new(new Vector3(6.08f, 1.95f, 1.90f), new Vector3(0f, 0.975f, 0f), 2.38f, 0.95f);
 
     private static AssetBundle _bundle;
     private static GameObject _carrierTpl, _droneTpl, _missileTpl;
@@ -34,8 +34,8 @@ internal static class CarrierModelSupply
     {
         EnsureLoaded();
         return CarrierMaterials.CreatePbr("DroneUnitMat", _dAlbedo, _dNormal, _dMet, _dAo,
-            metallic: 0.14f, smooth: 0.46f,
-            baseColor: new Color(1.38f, 1.42f, 1.48f), occlusionStrength: 0.35f,
+            metallic: 0.18f, smooth: 0.48f,
+            baseColor: new Color(1.16f, 1.20f, 1.26f), occlusionStrength: 0.35f,
             useMetGlossMap: false,
             emission: _dEmis, emissionColor: new Color(0.25f, 0.92f, 1.0f) * 1.4f);
     }
@@ -110,8 +110,8 @@ internal static class CarrierModelSupply
     private static void ApplyCarrierMaterial(GameObject inst)
     {
         _carrierMat ??= CarrierMaterials.CreatePbr("CarrierRuntimeMat", _cAlbedo, _cNormal, _cMet, _cAo,
-            metallic: 0.12f, smooth: 0.42f,
-            baseColor: new Color(1.42f, 1.44f, 1.48f), occlusionStrength: 0.35f,
+            metallic: 0.16f, smooth: 0.44f,
+            baseColor: new Color(1.06f, 1.08f, 1.12f), occlusionStrength: 0.38f,
             useMetGlossMap: false);
         if (_carrierMat == null) return;
         foreach (var mr in inst.GetComponentsInChildren<MeshRenderer>(true))

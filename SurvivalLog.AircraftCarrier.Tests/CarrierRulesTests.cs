@@ -12,12 +12,12 @@ public sealed class CarrierRulesTests
         var lv2 = CarrierRules.GetTier(2);
         var lv3 = CarrierRules.GetTier(3);
 
-        Assert.Equal(2, lv1.ActivePads);
+        Assert.Equal(4, lv1.ActivePads);
         Assert.Equal(0, lv1.VlsSalvoCount);
-        Assert.Equal(4, lv2.ActivePads);
-        Assert.Equal(1, lv2.VlsSalvoCount);
-        Assert.Equal(6, lv3.ActivePads);
-        Assert.Equal(3, lv3.VlsSalvoCount);
+        Assert.Equal(6, lv2.ActivePads);
+        Assert.Equal(2, lv2.VlsSalvoCount);
+        Assert.Equal(8, lv3.ActivePads);
+        Assert.Equal(4, lv3.VlsSalvoCount);
         Assert.True(lv1.MaxHp < lv2.MaxHp && lv2.MaxHp < lv3.MaxHp);
         Assert.NotEmpty(lv2.UpgradeCost);
         Assert.NotEmpty(lv3.UpgradeCost);

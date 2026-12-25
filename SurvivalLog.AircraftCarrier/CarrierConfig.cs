@@ -7,7 +7,7 @@ using SurvivalLog.ModShared;
 
 namespace SurvivalLog.AircraftCarrier;
 
-/// <summary>航空母舰「99020」：四表内存注入（6×3 占地）+ 防线 Lv4 解锁 + 老档配方补解锁。</summary>
+/// <summary>航空母舰「99020」：四表内存注入（9×3 占地）+ 防线 Lv4 解锁 + 老档配方补解锁。</summary>
 internal static class CarrierConfig
 {
     internal const int Id = 99020;
@@ -65,7 +65,7 @@ internal static class CarrierConfig
             InjectItem(it);
             InjectRecipe(pl);
             UnlockDefenseLv4(dl);
-            AircraftCarrierPlugin.Trace("[AC] tables injected 99020 (6x3) + func 99021 + defenseLv4 unlocked");
+            AircraftCarrierPlugin.Trace("[AC] tables injected 99020 (9x3) + func 99021 + defenseLv4 unlocked");
         }
         catch (Exception e) { AircraftCarrierPlugin.Trace("[AC] Inject: " + e.Message); }
 
@@ -98,7 +98,7 @@ internal static class CarrierConfig
         fn.ID = CommandFuncId;
         fn.BtnName = "航母总控";
         fn.BtnName_Local = "航母总控";
-        fn.BtnTips = "打开航空母舰总控台，升阶航母并管理 6 架武装无人机";
+        fn.BtnTips = "打开航空母舰总控台，升阶航母并管理 8 架武装无人机";
         fn.BtnTips_Local = fn.BtnTips;
         fn.ConfirmInfo = "";
         fn.ConfirmInfo_Local = "";
@@ -139,7 +139,7 @@ internal static class CarrierConfig
         t.MaxHitTargets = 0;
         t.DeviceLine = "carrier";
         t.Tier = 1;
-        t.FootW = 6;
+        t.FootW = 9;
         t.FootH = 3;
     }
 
@@ -155,7 +155,7 @@ internal static class CarrierConfig
         f.ICON = IconWebNow;
         f.FurniturePrice = 0; f.PawnPrice = 0; f.PurchaseRewardSetId = 0;
         f.InstallTime = 3600;
-        f.Des = "门外 6×3 超大型陆基航空母舰。可升级解锁最多 6 架武装无人机与 VLS 垂发导弹；左键点单架无人机可独立切换弹种并升级。";
+        f.Des = "门外 9×3 超大型陆基航空母舰。可升级解锁最多 8 架武装无人机与 VLS 垂发导弹；选中单架无人机可独立切换弹种并升级。";
         f.Des_Local = f.Des;
         f.FurnitureType = 0; f.ShopPage = 0; f.DemoTwoMode = 0;
         f.SlotType = 10;
@@ -186,7 +186,7 @@ internal static class CarrierConfig
         i.ID = Id;
         i.ItemName = "航空母舰包裹"; i.ItemName_Local = "航空母舰包裹";
         i.ItemDes1 = ""; i.ItemDes1_Local = "";
-        i.ItemDes2 = "拆封后可部署至门外 6×3 防御位的陆基航空母舰"; i.ItemDes2_Local = i.ItemDes2;
+        i.ItemDes2 = "拆封后可部署至门外 9×3 防御位的陆基航空母舰"; i.ItemDes2_Local = i.ItemDes2;
         i.ValueDisplay1 = 0f; i.ValueDisplay2 = 0f; i.ValueDisplay3 = 0f; i.ValueDisplay4 = 0f; i.ValueDisplay5 = 0f;
         i.StackLimit = 1; i.Category = 14; i.SubCategory = 0;
         i.CanCook = false; i.FoodTag1 = 0; i.FoodTag2 = 0; i.FoodTag3 = 0;

@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace SurvivalLog.AircraftCarrier;
 
-/// <summary>0.15s 节流缓存全场活丧尸位置，供航母 VLS 与 6 架无人机共享。</summary>
+/// <summary>0.15s 节流缓存全场活丧尸位置，供航母 VLS 与 8 架无人机共享。</summary>
 internal static class CarrierWorldCache
 {
     internal static readonly List<Zombie> LiveZombies = new();

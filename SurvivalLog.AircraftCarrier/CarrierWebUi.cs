@@ -11,7 +11,7 @@ using UnityEngine;
 
 namespace SurvivalLog.AircraftCarrier;
 
-/// <summary>Vuplex WebView 指挥台桥接：幂等注入 DroneHub 风格浮层，消息入队后在主帧串行处理。</summary>
+/// <summary>Vuplex WebView 指挥台桥接：DroneHub 风格全屏模态 + 无人机跟随迷你按钮浮窗。</summary>
 internal static class CarrierWebUi
 {
     private const string MsgPrefix = "__ACUI__:";
@@ -20,17 +20,20 @@ internal static class CarrierWebUi
     private static readonly ConcurrentQueue<string> CmdQueue = new();
     private static string _panelJs;
     private static CarrierController _activeCarrier;
+    private static DroneUnit _popoverDrone;
     private static int _selectedPad = -1;
-    private static bool _open;
-    private static float _pushAcc;
+    private static bool _open, _popoverOpen;
+    private static float _pushAcc, _popAcc;
     private static IntPtr _lastWebPtr;
-    private static bool _injected;
+    private static volatile bool _injected;
 
     internal static bool IsOpen => _open;
+    internal static bool IsPopoverVisible => _popoverOpen;
 
     internal static void OpenCarrier(CarrierController carrier)
     {
         if (carrier == null) return;
+        HidePopover();
         _activeCarrier = carrier;
         _selectedPad = -1;
         _open = true;
@@ -41,11 +44,29 @@ internal static class CarrierWebUi
     internal static void OpenDrone(CarrierController carrier, int padIndex)
     {
         if (carrier == null) return;
+        HidePopover();
         _activeCarrier = carrier;
         _selectedPad = Mathf.Clamp(padIndex, 0, CarrierRules.MaxDronePads - 1);
         _open = true;
         _pushAcc = 99f;
         PushNow();
+    }
+
+    internal static void ShowDroneMenu(DroneUnit drone)
+    {
+        if (drone == null || drone.Owner == null) return;
+        _popoverDrone = drone;
+        _activeCarrier = drone.Owner;
+        _popoverOpen = true;
+        _popAcc = 99f;
+        PushPopoverNow();
+    }
+
+    internal static void HidePopover()
+    {
+        _popoverOpen = false;
+        _popoverDrone = null;
+        ExecJs("if(window.__AcRenderPopover)window.__AcRenderPopover({open:false});");
     }
 
     internal static void Close()
@@ -61,14 +82,17 @@ internal static class CarrierWebUi
         while (drained++ < 8 && CmdQueue.TryDequeue(out var raw))
             HandleCommand(raw);
 
-        if (!_open) return;
-        if (_activeCarrier == null) { Close(); return; }
-
-        _pushAcc += Time.unscaledDeltaTime;
-        if (_pushAcc >= 0.25f)
+        if (_open)
         {
-            _pushAcc = 0f;
-            PushNow();
+            if (_activeCarrier == null) { Close(); return; }
+            _pushAcc += Time.unscaledDeltaTime;
+            if (_pushAcc >= 0.25f) { _pushAcc = 0f; PushNow(); }
+        }
+        else if (_popoverOpen)
+        {
+            if (_popoverDrone == null || _popoverDrone.Owner == null) { CarrierSelectionHook.ClearDroneSelection(); return; }
+            _popAcc += Time.unscaledDeltaTime;
+            if (_popAcc >= 0.08f) { _popAcc = 0f; PushPopoverNow(); }
         }
     }
 
@@ -81,13 +105,21 @@ internal static class CarrierWebUi
             var cmd = root.TryGetProperty("cmd", out var cProp) ? cProp.GetString() : "";
             switch (cmd)
             {
-                case "close":
-                    Close();
+                case "close": Close(); break;
+                case "dismiss": CarrierSelectionHook.ClearDroneSelection(); break;
+                case "open_carrier":
+                    CarrierSelectionHook.ClearDroneSelection();
+                    if (_activeCarrier != null) OpenCarrier(_activeCarrier);
                     break;
-                case "view_carrier":
-                    _selectedPad = -1;
-                    PushNow();
+                case "open_drone":
+                    if (_activeCarrier != null && root.TryGetProperty("pad", out var pp))
+                    {
+                        var pad = pp.GetInt32();
+                        CarrierSelectionHook.ClearDroneSelection();
+                        OpenDrone(_activeCarrier, pad);
+                    }
                     break;
+                case "view_carrier": _selectedPad = -1; PushNow(); break;
                 case "view_drone":
                     if (root.TryGetProperty("pad", out var pProp))
                     {
@@ -96,11 +128,7 @@ internal static class CarrierWebUi
                     }
                     break;
                 case "upgrade_carrier":
-                    if (_activeCarrier != null)
-                    {
-                        _activeCarrier.TryUpgradeCarrier(out _);
-                        PushNow();
-                    }
+                    if (_activeCarrier != null) { _activeCarrier.TryUpgradeCarrier(out _); PushNow(); }
                     break;
                 case "switch_ammo":
                     if (_activeCarrier != null && _selectedPad >= 0 && root.TryGetProperty("ammo", out var aProp))
@@ -110,18 +138,39 @@ internal static class CarrierWebUi
                     }
                     break;
                 case "upgrade_ammo":
-                    if (_activeCarrier != null && _selectedPad >= 0)
-                    {
-                        _activeCarrier.TryUpgradeDroneAmmo(_selectedPad, out _);
-                        PushNow();
-                    }
+                    if (_activeCarrier != null && _selectedPad >= 0) { _activeCarrier.TryUpgradeDroneAmmo(_selectedPad, out _); PushNow(); }
                     break;
             }
         }
-        catch (Exception e)
+        catch (Exception e) { AircraftCarrierPlugin.Trace("[AC] WebUI cmd: " + e.Message); }
+    }
+
+    private static void PushPopoverNow()
+    {
+        if (!_popoverOpen || _popoverDrone == null || _popoverDrone.Owner == null) return;
+        var cam = Camera.main;
+        if (cam == null) return;
+        var web = GetWebView();
+        if (web == null) return;
+        EnsureInjected(web);
+
+        var sp = cam.WorldToScreenPoint(_popoverDrone.transform.position + Vector3.up * 0.42f);
+        if (sp.z < 0f) { CarrierSelectionHook.ClearDroneSelection(); return; }
+        var xPct = (sp.x / Mathf.Max(1f, Screen.width)) * 100f;
+        var yPct = (1f - sp.y / Mathf.Max(1f, Screen.height)) * 100f;
+        var dd = _popoverDrone.SaveData;
+        var json = JsonSerializer.Serialize(new
         {
-            AircraftCarrierPlugin.Trace("[AC] WebUI cmd: " + e.Message);
-        }
+            open = true,
+            x = xPct,
+            y = yPct,
+            pad = _popoverDrone.PadIndex,
+            state = DroneUnit.StateText(_popoverDrone.State),
+            ammoName = CarrierRules.AmmoName(dd.CurrentAmmo),
+            ammoLv = dd.GetLevel(dd.CurrentAmmo)
+        });
+        try { web.ExecuteJavaScript($"if(window.__AcRenderPopover)window.__AcRenderPopover({json});"); }
+        catch { }
     }
 
     private static void PushNow()
@@ -139,8 +188,7 @@ internal static class CarrierWebUi
     {
         var web = GetWebView();
         if (web == null) return;
-        try { web.ExecuteJavaScript(js); }
-        catch { }
+        try { web.ExecuteJavaScript(js); } catch { }
     }
 
     private static void EnsureInjected(Vuplex.WebView.IWebView web)
@@ -150,17 +198,8 @@ internal static class CarrierWebUi
         if (_injected && ptr != IntPtr.Zero && ptr == _lastWebPtr) return;
         _panelJs ??= LoadEmbeddedJs();
         if (string.IsNullOrEmpty(_panelJs)) return;
-        try
-        {
-            web.ExecuteJavaScript(_panelJs);
-            _lastWebPtr = ptr;
-            _injected = true;
-            AircraftCarrierPlugin.Trace("[AC] WebUI panel.js injected");
-        }
-        catch (Exception e)
-        {
-            AircraftCarrierPlugin.Trace("[AC] WebUI inject: " + e.Message);
-        }
+        try { web.ExecuteJavaScript(_panelJs); _lastWebPtr = ptr; _injected = true; AircraftCarrierPlugin.Trace("[AC] WebUI panel.js injected"); }
+        catch (Exception e) { AircraftCarrierPlugin.Trace("[AC] WebUI inject: " + e.Message); }
     }
 
     private static Vuplex.WebView.IWebView GetWebView()
@@ -190,19 +229,17 @@ internal static class CarrierWebUi
         var data = _activeCarrier.SaveData;
         var tier = CarrierRules.GetTier(data.Level);
         var nextTier = CarrierRules.GetNextTier(data.Level);
-
         var pads = new List<object>(CarrierRules.MaxDronePads);
         for (var i = 0; i < CarrierRules.MaxDronePads; i++)
         {
-            var unlocked = i < tier.ActivePads;
             var d = _activeCarrier.GetDrone(i);
             var dd = data.GetDrone(i);
             var ammo = dd.CurrentAmmo;
             pads.Add(new
             {
                 idx = i,
-                unlocked,
-                reqLv = i < 4 ? 2 : 3,
+                unlocked = i < tier.ActivePads,
+                reqLv = i < 6 ? 2 : 3,
                 state = d != null ? DroneUnit.StateText(d.State) : "甲板待命",
                 ammoName = CarrierRules.AmmoName(ammo),
                 ammoLv = dd.GetLevel(ammo),
@@ -275,8 +312,7 @@ internal static class CarrierWebUi
     {
         var list = new List<object>();
         if (cost == null) return list;
-        var req = CarrierRules.ToCostDict(cost);
-        foreach (var kv in req)
+        foreach (var kv in CarrierRules.ToCostDict(cost))
             list.Add(new { id = kv.Key, name = CarrierInventory.GetName(kv.Key), have = CarrierInventory.GetCount(kv.Key), need = kv.Value });
         return list;
     }
@@ -295,8 +331,7 @@ internal static class CarrierWebUi
                 CmdQueue.Enqueue(__0.Substring(MsgPrefix.Length));
                 return false;
             }
-            if (__0.Length >= 2 && __0[0] == '1' && __0[1] == '\x1E')
-                _injected = false; // Root 文档重载后重新注入
+            if (__0.Length >= 2 && __0[0] == '1' && __0[1] == '\x1E') _injected = false;
             return true;
         }
     }

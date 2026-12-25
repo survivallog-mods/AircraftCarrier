@@ -8,69 +8,79 @@ using UnityEngine;
 
 namespace SurvivalLog.AircraftCarrier;
 
-/// <summary>双入口选择：① 拦截原生家具按钮「航母总控」（99021）打开总控台；② 左键直击无人机打开单机武装页。</summary>
+/// <summary>两步原生交互：① 航母 SelectMenu 注入「航母总控」免跑动直开；② 无人机先选中亮光环+小按钮，再开弹窗。</summary>
 internal static class CarrierSelectionHook
 {
     internal static CarrierController SelectedCarrier { get; private set; }
+    internal static DroneUnit SelectedDrone { get; private set; }
 
-    internal static void ClearSelection() => SelectedCarrier = null;
+    internal static void ClearDroneSelection()
+    {
+        if (SelectedDrone != null) SelectedDrone.SetSelected(false);
+        SelectedDrone = null;
+        CarrierWebUi.HidePopover();
+    }
 
     internal static void Tick()
     {
         try
         {
-            if (Input.GetKeyDown(KeyCode.Escape) && CarrierWebUi.IsOpen)
+            if (Input.GetKeyDown(KeyCode.Escape))
             {
-                CarrierWebUi.Close();
-                return;
+                if (CarrierWebUi.IsOpen) { CarrierWebUi.Close(); return; }
+                if (SelectedDrone != null) { ClearDroneSelection(); return; }
             }
             if (CarrierWebUi.IsOpen) return;
             if (!Input.GetMouseButtonDown(0)) return;
-            if (DroneUnit.ActiveUnits.Count == 0) return;
+            if (CarrierWebUi.IsPopoverVisible && IsNearPopover(Input.mousePosition)) return;
+            if (DroneUnit.ActiveUnits.Count == 0) { if (SelectedDrone != null) ClearDroneSelection(); return; }
 
             var cam = Camera.main;
             if (cam == null) return;
             var ray = cam.ScreenPointToRay(Input.mousePosition);
             var hits = Physics.RaycastAll(ray, 200f);
-            if (hits == null || hits.Length == 0) return;
 
             DroneUnit bestDrone = null;
             var bestDist = float.MaxValue;
-            for (var i = 0; i < hits.Length; i++)
+            if (hits != null)
             {
-                var h = hits[i];
-                if (h.collider == null) continue;
-                var d = h.collider.GetComponent<DroneUnit>() ?? h.collider.GetComponentInParent<DroneUnit>();
-                if (d != null && h.distance < bestDist)
+                for (var i = 0; i < hits.Length; i++)
                 {
-                    bestDist = h.distance;
-                    bestDrone = d;
+                    var h = hits[i];
+                    if (h.collider == null) continue;
+                    var d = h.collider.GetComponent<DroneUnit>() ?? h.collider.GetComponentInParent<DroneUnit>();
+                    if (d != null && h.distance < bestDist)
+                    {
+                        bestDist = h.distance;
+                        bestDrone = d;
+                    }
                 }
             }
+
             if (bestDrone != null && bestDrone.Owner != null)
             {
+                if (SelectedDrone != null && SelectedDrone != bestDrone) SelectedDrone.SetSelected(false);
+                SelectedDrone = bestDrone;
                 SelectedCarrier = bestDrone.Owner;
-                CarrierWebUi.OpenDrone(bestDrone.Owner, bestDrone.PadIndex);
+                bestDrone.SetSelected(true);
+                CarrierWebUi.ShowDroneMenu(bestDrone);
+                AircraftCarrierPlugin.Trace($"[AC] drone selected #{bestDrone.PadIndex + 1}");
+            }
+            else if (SelectedDrone != null)
+            {
+                ClearDroneSelection();
             }
         }
         catch { }
     }
 
-    internal static void OnFurnitureSelected(long showId)
+    private static bool IsNearPopover(Vector3 mousePos)
     {
-        try
-        {
-            if (!BaseSingleton<BattleShowWorld>.IsInstanceCreated) return;
-            var mgr = BaseSingleton<BattleShowWorld>.Instance?._AgentModelManager;
-            var model = mgr != null ? mgr.GetAgentModel(showId) : null;
-            if (model == null || model.Obj == null) return;
-            var ctrl = model.Obj.GetComponentInChildren<CarrierController>();
-            if (ctrl == null) return;
-            ctrl.BindLogicId(model.logicInstanceId);
-            SelectedCarrier = ctrl;
-            AircraftCarrierPlugin.Trace($"[AC] carrier selected key={ctrl.SaveKey} logicId={model.logicInstanceId}");
-        }
-        catch { }
+        if (SelectedDrone == null) return false;
+        var cam = Camera.main;
+        if (cam == null) return false;
+        var sp = cam.WorldToScreenPoint(SelectedDrone.transform.position + Vector3.up * 0.35f);
+        return Mathf.Abs(mousePos.x - sp.x) < 150f && Mathf.Abs(mousePos.y - sp.y) < 110f;
     }
 
     private static CarrierController FindCarrierByLogicId(long logicId)
@@ -91,6 +101,7 @@ internal static class CarrierSelectionHook
         if (funcId != CarrierConfig.CommandFuncId) return true;
         try
         {
+            ClearDroneSelection();
             var ctrl = FindCarrierByLogicId(logicId);
             if (ctrl == null)
             {
@@ -116,7 +127,96 @@ internal static class CarrierSelectionHook
         private static MethodBase TargetMethod() =>
             AccessTools.Method(typeof(AgentModelManager), "OnSelectFurnitureShow", new[] { typeof(long), typeof(long) });
 
-        private static void Postfix(long __0) => OnFurnitureSelected(__0);
+        private static void Postfix(long __0)
+        {
+            try
+            {
+                if (!BaseSingleton<BattleShowWorld>.IsInstanceCreated) return;
+                var model = BaseSingleton<BattleShowWorld>.Instance?._AgentModelManager?.GetAgentModel(__0);
+                if (model == null || model.Obj == null) return;
+                var ctrl = model.Obj.GetComponentInChildren<CarrierController>();
+                if (ctrl == null) return;
+                ctrl.BindLogicId(model.logicInstanceId);
+                SelectedCarrier = ctrl;
+                AircraftCarrierPlugin.Trace($"[AC] carrier selected key={ctrl.SaveKey} logicId={model.logicInstanceId}");
+            }
+            catch { }
+        }
+    }
+
+    [HarmonyPatch]
+    private static class SelectMenuOpenPatch
+    {
+        private static MethodBase TargetMethod() =>
+            AccessTools.Method(typeof(Reducer_Web_SelectMenu), "RA_Open");
+
+        private static void Prefix(Ac_SelectMenu_Open __0)
+        {
+            try
+            {
+                if (__0 == null || __0.FurnitureConfigId != CarrierConfig.Id) return;
+                ClearDroneSelection();
+                var ctrl = FindCarrierByLogicId(__0.FurnitureLogicId);
+                if (ctrl != null) { ctrl.BindLogicId(__0.FurnitureLogicId); SelectedCarrier = ctrl; }
+
+                var list = __0.BtnDataList;
+                if (list == null) return;
+                var hasBtn = false;
+                for (var i = 0; i < list.Count; i++)
+                {
+                    if (list[i] != null && list[i].FurnitureFuncId == CarrierConfig.CommandFuncId)
+                    { hasBtn = true; break; }
+                }
+                if (!hasBtn)
+                {
+                    var btn = new BattleSelectBtnData
+                    {
+                        Index = 0,
+                        FurnitureFuncId = CarrierConfig.CommandFuncId,
+                        BtnType = BattleSelectBtnType.FurnitureFunc,
+                        IsVisible = true,
+                        IsLocked = false,
+                        BtnName = "航母总控",
+                        BtnTips = "打开航空母舰总控台，升阶航母并管理 8 架无人机",
+                        BtnIcon = "../../Res/icon/icon_line_upgrade.png",
+                        IsPriority = true
+                    };
+                    list.Insert(0, btn);
+                    for (var i = 0; i < list.Count; i++)
+                        if (list[i] != null) list[i].Index = i;
+                }
+                AircraftCarrierPlugin.Trace($"[AC] SelectMenu open cfg={__0.FurnitureConfigId} btns={list.Count} injected={!hasBtn}");
+            }
+            catch (Exception e)
+            {
+                AircraftCarrierPlugin.Trace("[AC] SelectMenuOpen: " + e.Message);
+            }
+        }
+    }
+
+    [HarmonyPatch]
+    private static class TryDispatchNoRolePatch
+    {
+        private static MethodBase TargetMethod() =>
+            AccessTools.Method(typeof(Reducer_Web_SelectMenu), "TryDispatchWithoutLeadingRole", new[] { typeof(int), typeof(long) });
+
+        private static bool Prefix(int __0, long __1, ref bool __result)
+        {
+            if (__0 != CarrierConfig.CommandFuncId) return true;
+            HandleCommandFunc(__1, __0);
+            __result = true;
+            return false;
+        }
+    }
+
+    [HarmonyPatch]
+    private static class ExecuteSelectMenuPatch
+    {
+        private static MethodBase TargetMethod() =>
+            AccessTools.Method(typeof(Reducer_Web_SelectMenu), "ExecuteSelectMenuFunction",
+                new[] { typeof(long), typeof(int), typeof(int), typeof(Vector3), typeof(Quaternion) });
+
+        private static bool Prefix(long __0, int __1) => HandleCommandFunc(__0, __1);
     }
 
     [HarmonyPatch]

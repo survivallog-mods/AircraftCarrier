@@ -34,6 +34,7 @@ public sealed class CarrierSaveStoreTests : IDisposable
         d0.Ammo = (int)AmmoType.Incendiary;
         d0.SetLevel(AmmoType.Incendiary, 2);
         d0.Ammo = (int)AmmoType.Normal;
+        carrier.GetDrone(7).SetLevel(AmmoType.Normal, 5);
         store.Save();
 
         var reloaded = new CarrierSaveStore(_path);
@@ -45,6 +46,22 @@ public sealed class CarrierSaveStoreTests : IDisposable
         Assert.Equal(4, ld0.GetLevel(AmmoType.Normal));
         Assert.Equal(3, ld0.GetLevel(AmmoType.Explosive));
         Assert.Equal(2, ld0.GetLevel(AmmoType.Incendiary));
+        Assert.Equal(5, loaded.GetDrone(7).GetLevel(AmmoType.Normal));
+    }
+
+    [Fact]
+    public void LegacySixDroneSave_MigratesToEightCleanly()
+    {
+        var legacy = "{\"slots\":{\"s\":{\"c\":{\"level\":2,\"drones\":[{\"ammo\":1,\"levels\":[2,3,1]},{\"ammo\":0,\"levels\":[1,1,1]},{\"ammo\":0,\"levels\":[1,1,1]},{\"ammo\":0,\"levels\":[1,1,1]},{\"ammo\":0,\"levels\":[1,1,1]},{\"ammo\":2,\"levels\":[1,1,4]}]}}}}";
+        File.WriteAllText(_path, legacy);
+        var store = new CarrierSaveStore(_path);
+        store.Load();
+        Assert.True(store.TryGet("s", "c", out var loaded));
+        Assert.Equal(8, loaded.Drones.Length);
+        Assert.Equal(AmmoType.Explosive, loaded.GetDrone(0).CurrentAmmo);
+        Assert.Equal(3, loaded.GetDrone(0).GetLevel(AmmoType.Explosive));
+        Assert.Equal(4, loaded.GetDrone(5).GetLevel(AmmoType.Incendiary));
+        Assert.Equal(1, loaded.GetDrone(7).GetLevel(AmmoType.Normal));
     }
 
     [Fact]
@@ -64,18 +81,18 @@ public sealed class CarrierSaveStoreTests : IDisposable
         var store = new CarrierSaveStore(_path);
         var s1 = store.GetOrNew("old", "c1");
         s1.Level = 3;
-        s1.GetDrone(1).SetLevel(AmmoType.Explosive, 5);
+        s1.GetDrone(6).SetLevel(AmmoType.Explosive, 5);
 
         var s2 = store.GetOrNew("new", "c1");
         s2.Level = 2;
-        s2.GetDrone(1).SetLevel(AmmoType.Normal, 4);
-        s2.GetDrone(1).SetLevel(AmmoType.Explosive, 2);
+        s2.GetDrone(6).SetLevel(AmmoType.Normal, 4);
+        s2.GetDrone(6).SetLevel(AmmoType.Explosive, 2);
 
         var merged = store.MergeMaxInto("new");
         Assert.True(merged > 0);
         var res = store.GetOrNew("new", "c1");
         Assert.Equal(3, res.Level);
-        Assert.Equal(4, res.GetDrone(1).GetLevel(AmmoType.Normal));
-        Assert.Equal(5, res.GetDrone(1).GetLevel(AmmoType.Explosive));
+        Assert.Equal(4, res.GetDrone(6).GetLevel(AmmoType.Normal));
+        Assert.Equal(5, res.GetDrone(6).GetLevel(AmmoType.Explosive));
     }
 }

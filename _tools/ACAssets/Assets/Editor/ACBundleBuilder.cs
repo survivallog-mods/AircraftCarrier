@@ -16,12 +16,12 @@ public static class ACBundleBuilder
     private const string BundleName = "aircraftcarrier_assets";
     private const string BundleOutDir = "BundleOutput";
     private const string IconSrcPath = @"E:\Game\Mod\survivallog-mods\AircraftCarrier\work\v2\icon_src.png";
+    private const string ReviewDir = @"E:\Game\Mod\survivallog-mods\AircraftCarrier\work\v2\review";
 
     private static void EnsureUrp()
     {
         var pipeline = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(PipelinePath);
-        if (pipeline == null)
-            throw new Exception("Missing EGUrpAsset.asset at " + PipelinePath);
+        if (pipeline == null) throw new Exception("Missing EGUrpAsset.asset at " + PipelinePath);
         GraphicsSettings.defaultRenderPipeline = pipeline;
         QualitySettings.renderPipeline = pipeline;
     }
@@ -39,10 +39,11 @@ public static class ACBundleBuilder
         if (!AssetDatabase.IsValidFolder(OutPrefabDir))
             AssetDatabase.CreateFolder("Assets", "CarrierBundle");
 
-        var carrierMat = BuildPlaceholderMat("CarrierBundleMat", "carrier", 0.78f, 0.94f, false);
-        var droneMat = BuildPlaceholderMat("DroneBundleMat", "drone", 0.72f, 0.96f, true);
-        var missileMat = BuildSimpleLitMat("MissileBundleMat", new Color(0.55f, 0.58f, 0.62f), 0.55f, 0.48f);
-        var missileTipMat = BuildSimpleLitMat("MissileTipMat", new Color(0.78f, 0.20f, 0.16f), 0.20f, 0.55f);
+        // Match exact runtime low-metallic parameters so preview == in-game!
+        var carrierMat = BuildRuntimeLikeMat("CarrierBundleMat", "carrier", 0.16f, 0.44f, new Color(1.06f, 1.08f, 1.12f), 0.38f, false);
+        var droneMat = BuildRuntimeLikeMat("DroneBundleMat", "drone", 0.18f, 0.48f, new Color(1.16f, 1.20f, 1.26f), 0.35f, true);
+        var missileMat = BuildSimpleLitMat("MissileBundleMat", new Color(0.56f, 0.59f, 0.63f), 0.50f, 0.48f);
+        var missileTipMat = BuildSimpleLitMat("MissileTipMat", new Color(0.84f, 0.20f, 0.16f), 0.20f, 0.55f);
 
         var carrierPrefab = BuildCarrierPrefab(carrierMat);
         var dronePrefab = BuildDronePrefab(droneMat);
@@ -59,33 +60,31 @@ public static class ACBundleBuilder
             outFull,
             BuildAssetBundleOptions.ChunkBasedCompression,
             BuildTarget.StandaloneWindows64);
-        if (manifest == null)
-            throw new Exception("BuildAssetBundles returned null");
+        if (manifest == null) throw new Exception("BuildAssetBundles returned null");
 
         var bundlePath = Path.Combine(outFull, BundleName);
-        if (!File.Exists(bundlePath))
-            throw new Exception("Bundle missing: " + bundlePath);
+        if (!File.Exists(bundlePath)) throw new Exception("Bundle missing: " + bundlePath);
         var sizeMb = new FileInfo(bundlePath).Length / (1024.0 * 1024.0);
         Debug.Log($"[ACBundle] Built {bundlePath} size={sizeMb:F2} MB");
 
         RenderIcon(carrierPrefab, dronePrefab, carrierMat, droneMat);
+        RenderDayNightReview(carrierPrefab, dronePrefab, carrierMat, droneMat);
     }
 
     private static void ConfigureTexturesForBundle()
     {
+        // NO crunch compression anywhere -> razor-sharp steel plating & deck markings!
         var specs = new[]
         {
-            ("carrier_albedo.png", 2048, false, true, true),
-            ("carrier_normal.png", 2048, true, false, false),
-            ("carrier_metgloss.png", 2048, false, false, true),
-            ("carrier_ao.png", 1024, false, false, true),
-            ("drone_albedo.png", 1024, false, true, true),
-            ("drone_normal.png", 1024, true, false, false),
-            ("drone_metgloss.png", 1024, false, false, true),
-            ("drone_ao.png", 512, false, false, true),
-            ("drone_emission.png", 1024, false, true, true),
+            ("carrier_albedo.png", 4096, false, true),
+            ("carrier_normal.png", 2048, true, false),
+            ("carrier_ao.png", 1024, false, true),
+            ("drone_albedo.png", 1024, false, true),
+            ("drone_normal.png", 1024, true, false),
+            ("drone_ao.png", 512, false, true),
+            ("drone_emission.png", 1024, false, true),
         };
-        foreach (var (file, maxSize, isNormal, srgb, crunch) in specs)
+        foreach (var (file, maxSize, isNormal, srgb) in specs)
         {
             var path = $"{SrcDir}/{file}";
             var ti = AssetImporter.GetAtPath(path) as TextureImporter;
@@ -94,17 +93,17 @@ public static class ACBundleBuilder
             ti.sRGBTexture = srgb;
             ti.maxTextureSize = maxSize;
             ti.textureCompression = TextureImporterCompression.Compressed;
-            ti.crunchedCompression = crunch;
-            if (crunch) ti.compressionQuality = 85;
+            ti.crunchedCompression = false;
             ti.wrapMode = TextureWrapMode.Clamp;
             ti.mipmapEnabled = true;
+            ti.anisoLevel = 8;
             ti.SaveAndReimport();
         }
     }
 
     private static void ConfigureModelsForBundle()
     {
-        foreach (var file in new[] { "carrier_v2.fbx", "drone_v2.fbx" })
+        foreach (var file in new[] { "carrier_v3_9x3.fbx", "drone_v2.fbx" })
         {
             var path = $"{SrcDir}/{file}";
             var mi = AssetImporter.GetAtPath(path) as ModelImporter;
@@ -118,7 +117,8 @@ public static class ACBundleBuilder
         }
     }
 
-    private static Material BuildPlaceholderMat(string name, string prefix, float metallic, float smooth, bool withEmission)
+    private static Material BuildRuntimeLikeMat(string name, string prefix, float metallic, float smooth,
+        Color baseColor, float aoStrength, bool withEmission)
     {
         var path = $"{OutPrefabDir}/{name}.mat";
         AssetDatabase.DeleteAsset(path);
@@ -126,15 +126,13 @@ public static class ACBundleBuilder
         m.SetTexture("_BaseMap", LoadTex($"{prefix}_albedo.png"));
         m.SetTexture("_BumpMap", LoadTex($"{prefix}_normal.png"));
         m.EnableKeyword("_NORMALMAP");
-        m.SetTexture("_MetallicGlossMap", LoadTex($"{prefix}_metgloss.png"));
-        m.EnableKeyword("_METALLICSPECGLOSSMAP");
         m.SetTexture("_OcclusionMap", LoadTex($"{prefix}_ao.png"));
         m.EnableKeyword("_OCCLUSIONMAP");
-        m.SetColor("_BaseColor", Color.white);
+        m.SetColor("_BaseColor", baseColor);
         m.SetFloat("_Metallic", metallic);
         m.SetFloat("_Smoothness", smooth);
         m.SetFloat("_BumpScale", 1.0f);
-        m.SetFloat("_OcclusionStrength", 0.65f);
+        m.SetFloat("_OcclusionStrength", aoStrength);
         if (withEmission)
         {
             m.SetTexture("_EmissionMap", LoadTex($"{prefix}_emission.png"));
@@ -159,8 +157,8 @@ public static class ACBundleBuilder
 
     private static GameObject BuildCarrierPrefab(Material carrierMat)
     {
-        var fbx = AssetDatabase.LoadAssetAtPath<GameObject>($"{SrcDir}/carrier_v2.fbx");
-        if (fbx == null) throw new Exception("Missing carrier_v2.fbx");
+        var fbx = AssetDatabase.LoadAssetAtPath<GameObject>($"{SrcDir}/carrier_v3_9x3.fbx");
+        if (fbx == null) throw new Exception("Missing carrier_v3_9x3.fbx");
 
         var root = new GameObject("CarrierRoot");
         var mesh = (GameObject)PrefabUtility.InstantiatePrefab(fbx);
@@ -186,7 +184,6 @@ public static class ACBundleBuilder
         }
         srcPads.Sort((a, b2) => string.CompareOrdinal(a.name, b2.name));
 
-        // Bake 180° flip onto mesh so CarrierRoot stays identity with island on +Z far side!
         if (srcMast != null && srcMast.position.z < 0f)
         {
             mesh.transform.localRotation = Quaternion.Euler(0f, 180f, 0f) * mesh.transform.localRotation;
@@ -195,11 +192,9 @@ public static class ACBundleBuilder
         }
 
         b = GetWorldBounds(root);
-        // Re-center X/Z and ground min.y == 0 cleanly
         mesh.transform.localPosition -= new Vector3(b.center.x, b.min.y, b.center.z);
         b = GetWorldBounds(root);
 
-        // Create clean Y-up direct children anchors
         float deckY = 0.8419f;
         for (int i = 0; i < srcPads.Count; i++)
         {
@@ -210,13 +205,13 @@ public static class ACBundleBuilder
             Debug.Log($"[ACBundle] Carrier {anchor.name} localPos={anchor.transform.localPosition}");
         }
 
-        Vector3 mastLocal = srcMast != null ? srcMast.position : new Vector3(0.92f, 1.94f, 0.54f);
+        Vector3 mastLocal = srcMast != null ? srcMast.position : new Vector3(1.90f, 1.94f, 0.54f);
         var mastAnchor = new GameObject("Mast_Tip");
         mastAnchor.transform.SetParent(root.transform, false);
         mastAnchor.transform.localPosition = mastLocal;
 
-        // 4 VLS vertical launch cells in front deck ahead of pads (toward +X bow, opposite island Z edge)
-        float vlsBaseX = 0.86f;
+        // 4 VLS vertical launch cells ahead of island on front deck
+        float vlsBaseX = mastLocal.x + 0.05f;
         float vlsBaseZ = -0.18f;
         var vlsOffsets = new[]
         {
@@ -227,12 +222,12 @@ public static class ACBundleBuilder
         };
         for (int i = 0; i < vlsOffsets.Length; i++)
         {
-            var m = new GameObject($"VlsMuzzle_{i + 1:02d}");
+            var m = new GameObject($"VlsMuzzle_{i + 1:00}");
             m.transform.SetParent(root.transform, false);
             m.transform.localPosition = new Vector3(vlsBaseX, deckY, vlsBaseZ) + vlsOffsets[i];
         }
 
-        Debug.Log($"[ACBundle] CarrierPrefab bounds center={b.center} size={b.size} min={b.min} max={b.max} mast={mastLocal}");
+        Debug.Log($"[ACBundle] CarrierPrefab bounds center={b.center} size={b.size} min={b.min} max={b.max} pads={srcPads.Count} mast={mastLocal}");
 
         var path = $"{OutPrefabDir}/CarrierPrefab.prefab";
         AssetDatabase.DeleteAsset(path);
@@ -261,22 +256,8 @@ public static class ACBundleBuilder
 
         var dbUp = GetWorldBounds(root);
         mesh.transform.localPosition -= new Vector3(dbUp.center.x, dbUp.min.y, dbUp.center.z);
-        // Bake 0.88f scale onto mesh so DroneRoot stays identity scale=1
-        mesh.transform.localScale *= 0.88f;
-        mesh.transform.localPosition *= 0.88f;
-
-        var db = GetWorldBounds(root);
-        Debug.Log($"[ACBundle] DronePrefab bounds center={db.center} size={db.size} min={db.min} max={db.max}");
-
-        // Log rotor spin axis (in rotor local space, the thinnest axis of local mesh bounds is the motor shaft axis!)
-        foreach (var ch in mesh.GetComponentsInChildren<Transform>(true))
-        {
-            if (!ch.name.StartsWith("Rotor_")) continue;
-            var mf = ch.GetComponent<MeshFilter>();
-            var ms = mf != null && mf.sharedMesh != null ? mf.sharedMesh.bounds.size : Vector3.zero;
-            var worldUpInLocal = ch.InverseTransformDirection(Vector3.up);
-            Debug.Log($"[ACBundle] {ch.name} meshSize={ms} worldUpInLocal={worldUpInLocal} localRot={ch.localEulerAngles}");
-        }
+        mesh.transform.localScale *= 0.94f;
+        mesh.transform.localPosition *= 0.94f;
 
         var path = $"{OutPrefabDir}/DronePrefab.prefab";
         AssetDatabase.DeleteAsset(path);
@@ -288,7 +269,6 @@ public static class ACBundleBuilder
     private static GameObject BuildMissilePrefab(Material bodyMat, Material tipMat)
     {
         var root = new GameObject("MissileRoot");
-        // Body cylinder pointing along +Z (rotate X=90)
         var body = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
         body.name = "Body";
         Object.DestroyImmediate(body.GetComponent<Collider>());
@@ -297,7 +277,6 @@ public static class ACBundleBuilder
         body.transform.localScale = new Vector3(0.08f, 0.22f, 0.08f);
         body.GetComponent<MeshRenderer>().sharedMaterial = bodyMat;
 
-        // Nose cone approximated with tapered sphere cap
         var nose = GameObject.CreatePrimitive(PrimitiveType.Sphere);
         nose.name = "Nose";
         Object.DestroyImmediate(nose.GetComponent<Collider>());
@@ -306,7 +285,6 @@ public static class ACBundleBuilder
         nose.transform.localScale = new Vector3(0.08f, 0.08f, 0.14f);
         nose.GetComponent<MeshRenderer>().sharedMaterial = tipMat;
 
-        // 4 rear fins
         for (int i = 0; i < 4; i++)
         {
             var fin = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -345,8 +323,8 @@ public static class ACBundleBuilder
         };
         foreach (var f in new[]
         {
-            "carrier_albedo.png", "carrier_normal.png", "carrier_metgloss.png", "carrier_ao.png",
-            "drone_albedo.png", "drone_normal.png", "drone_metgloss.png", "drone_ao.png", "drone_emission.png"
+            "carrier_albedo.png", "carrier_normal.png", "carrier_ao.png",
+            "drone_albedo.png", "drone_normal.png", "drone_ao.png", "drone_emission.png"
         })
             paths.Add($"{SrcDir}/{f}");
 
@@ -362,46 +340,8 @@ public static class ACBundleBuilder
     private static void RenderIcon(GameObject carrierPrefab, GameObject dronePrefab, Material carrierMat, Material droneMat)
     {
         EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-        var dayCube = AssetDatabase.LoadAssetAtPath<Cubemap>($"{SrcDir}/DaySkyCube.asset");
-        if (dayCube != null)
-        {
-            RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
-            RenderSettings.customReflectionTexture = dayCube;
-            RenderSettings.reflectionIntensity = 1.25f;
-        }
-        RenderSettings.ambientMode = AmbientMode.Trilight;
-        RenderSettings.ambientSkyColor = new Color(0.68f, 0.72f, 0.78f);
-        RenderSettings.ambientEquatorColor = new Color(0.50f, 0.52f, 0.55f);
-        RenderSettings.ambientGroundColor = new Color(0.28f, 0.28f, 0.30f);
-        RenderSettings.fog = false;
-
-        var sun = new GameObject("Sun").AddComponent<Light>();
-        sun.type = LightType.Directional;
-        sun.intensity = 2.0f;
-        sun.color = new Color(1f, 0.97f, 0.92f);
-        sun.shadows = LightShadows.None;
-        sun.transform.rotation = Quaternion.Euler(46f, -32f, 0f);
-
-        var fill = new GameObject("Fill").AddComponent<Light>();
-        fill.type = LightType.Directional;
-        fill.intensity = 0.75f;
-        fill.color = new Color(0.76f, 0.85f, 1f);
-        fill.shadows = LightShadows.None;
-        fill.transform.rotation = Quaternion.Euler(28f, 140f, 0f);
-
-        var carrier = (GameObject)Object.Instantiate(carrierPrefab);
-        carrier.transform.position = Vector3.zero;
-        carrier.transform.rotation = Quaternion.Euler(0f, -24f, 0f);
-        ApplyMaterial(carrier, carrierMat);
-
-        foreach (var t in carrier.GetComponentsInChildren<Transform>(true))
-        {
-            if (!t.name.StartsWith("Pad_")) continue;
-            var d = (GameObject)Object.Instantiate(dronePrefab);
-            d.transform.position = t.position + (t.name == "Pad_05" ? Vector3.up * 0.28f : Vector3.zero);
-            d.transform.rotation = Quaternion.Euler(0f, -114f, 0f);
-            ApplyMaterial(d, droneMat);
-        }
+        SetupEnv(isNight: false);
+        var carrier = SpawnCarrierWithDrones(carrierPrefab, dronePrefab, carrierMat, droneMat, Quaternion.Euler(0f, -24f, 0f), false);
 
         var cam = new GameObject("IconCam").AddComponent<Camera>();
         cam.clearFlags = CameraClearFlags.SolidColor;
@@ -413,8 +353,8 @@ public static class ACBundleBuilder
         cam.transform.rotation = Quaternion.Euler(34f, 0f, 0f);
 
         var b = GetWorldBounds(carrier);
-        b.Encapsulate(b.max + Vector3.up * 0.35f);
-        cam.transform.position = b.center - cam.transform.forward * 20f;
+        b.Encapsulate(b.max + Vector3.up * 0.45f);
+        cam.transform.position = b.center - cam.transform.forward * 24f;
         var ext = Vector2.zero;
         for (int i = 0; i < 8; i++)
         {
@@ -424,24 +364,157 @@ public static class ACBundleBuilder
             ext.y = Mathf.Max(ext.y, Mathf.Abs(lp.y));
         }
         cam.orthographicSize = Mathf.Max(ext.x, ext.y) * 1.06f;
+        SaveCamPng(cam, 1024, 1024, IconSrcPath);
+        Debug.Log($"[ACBundle] Icon source rendered -> {IconSrcPath}");
+    }
 
-        const int size = 1024;
-        var rt = new RenderTexture(size, size, 24, RenderTextureFormat.ARGB32) { antiAliasing = 8 };
+    private static void RenderDayNightReview(GameObject carrierPrefab, GameObject dronePrefab, Material carrierMat, Material droneMat)
+    {
+        Directory.CreateDirectory(ReviewDir);
+        RenderSingleShot(carrierPrefab, dronePrefab, carrierMat, droneMat, false, Path.Combine(ReviewDir, "v3_9x3_day.png"));
+        RenderSingleShot(carrierPrefab, dronePrefab, carrierMat, droneMat, true, Path.Combine(ReviewDir, "v3_9x3_night.png"));
+    }
+
+    private static void RenderSingleShot(GameObject carrierPrefab, GameObject dronePrefab, Material carrierMat, Material droneMat, bool isNight, string outPath)
+    {
+        EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+        SetupEnv(isNight);
+        var ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
+        ground.transform.localScale = new Vector3(3f, 1f, 3f);
+        var gMat = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+        gMat.SetColor("_BaseColor", isNight ? new Color(0.11f, 0.12f, 0.14f) : new Color(0.32f, 0.34f, 0.31f));
+        gMat.SetFloat("_Smoothness", 0.12f);
+        ground.GetComponent<MeshRenderer>().sharedMaterial = gMat;
+
+        SpawnCarrierWithDrones(carrierPrefab, dronePrefab, carrierMat, droneMat, Quaternion.identity, true);
+
+        var cam = new GameObject("ReviewCam").AddComponent<Camera>();
+        cam.clearFlags = CameraClearFlags.SolidColor;
+        cam.backgroundColor = isNight ? new Color(0.05f, 0.06f, 0.09f) : new Color(0.45f, 0.50f, 0.56f);
+        cam.fieldOfView = 38f;
+        cam.transform.position = new Vector3(-2.6f, 5.2f, -6.4f);
+        cam.transform.LookAt(new Vector3(0.0f, 0.72f, 0.0f));
+        SaveCamPng(cam, 1280, 720, outPath);
+        Debug.Log($"[ACBundle] Review shot -> {outPath}");
+    }
+
+    private static void SetupEnv(bool isNight)
+    {
+        var dayCube = AssetDatabase.LoadAssetAtPath<Cubemap>($"{SrcDir}/DaySkyCube.asset");
+        if (dayCube != null && !isNight)
+        {
+            RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
+            RenderSettings.customReflectionTexture = dayCube;
+            RenderSettings.reflectionIntensity = 1.0f;
+        }
+        else RenderSettings.reflectionIntensity = 0f;
+
+        RenderSettings.ambientMode = AmbientMode.Trilight;
+        if (isNight)
+        {
+            RenderSettings.ambientSkyColor = new Color(0.14f, 0.18f, 0.28f);
+            RenderSettings.ambientEquatorColor = new Color(0.10f, 0.12f, 0.16f);
+            RenderSettings.ambientGroundColor = new Color(0.06f, 0.06f, 0.08f);
+        }
+        else
+        {
+            RenderSettings.ambientSkyColor = new Color(0.68f, 0.72f, 0.78f);
+            RenderSettings.ambientEquatorColor = new Color(0.50f, 0.52f, 0.55f);
+            RenderSettings.ambientGroundColor = new Color(0.28f, 0.28f, 0.30f);
+        }
+        RenderSettings.fog = false;
+
+        var sun = new GameObject("Sun").AddComponent<Light>();
+        sun.type = LightType.Directional;
+        sun.intensity = isNight ? 0.32f : 1.95f;
+        sun.color = isNight ? new Color(0.58f, 0.70f, 0.96f) : new Color(1f, 0.97f, 0.92f);
+        sun.shadows = LightShadows.None;
+        sun.transform.rotation = Quaternion.Euler(46f, -32f, 0f);
+
+        if (!isNight)
+        {
+            var fill = new GameObject("Fill").AddComponent<Light>();
+            fill.type = LightType.Directional;
+            fill.intensity = 0.72f;
+            fill.color = new Color(0.76f, 0.85f, 1f);
+            fill.shadows = LightShadows.None;
+            fill.transform.rotation = Quaternion.Euler(28f, 140f, 0f);
+        }
+    }
+
+    private static GameObject SpawnCarrierWithDrones(GameObject carrierPrefab, GameObject dronePrefab,
+        Material carrierMat, Material droneMat, Quaternion rot, bool withDeckLights)
+    {
+        var carrier = Object.Instantiate(carrierPrefab);
+        carrier.transform.position = Vector3.zero;
+        carrier.transform.rotation = rot;
+        ApplyMaterial(carrier, carrierMat);
+
+        foreach (var t in carrier.GetComponentsInChildren<Transform>(true))
+        {
+            if (!t.name.StartsWith("Pad_")) continue;
+            var d = Object.Instantiate(dronePrefab);
+            d.transform.position = t.position;
+            d.transform.rotation = rot * Quaternion.Euler(0f, -90f, 0f);
+            ApplyMaterial(d, droneMat);
+        }
+
+        if (withDeckLights)
+        {
+            var rig = new[]
+            {
+                (new Vector3(-1.45f, 2.05f, 0.85f), new Vector3(-1.45f, 0.85f, -0.05f)),
+                (new Vector3(0.0f, 2.05f, 0.85f), new Vector3(-0.05f, 0.85f, -0.05f)),
+                (new Vector3(1.55f, 2.15f, 0.48f), new Vector3(1.30f, 0.85f, -0.05f)),
+            };
+            foreach (var (pos, look) in rig)
+            {
+                var lgo = new GameObject("DeckSpot");
+                lgo.transform.SetParent(carrier.transform, false);
+                lgo.transform.localPosition = pos;
+                lgo.transform.LookAt(carrier.transform.TransformPoint(look));
+                var l = lgo.AddComponent<Light>();
+                l.type = LightType.Spot;
+                l.spotAngle = 116f;
+                l.innerSpotAngle = 66f;
+                l.range = 6.5f;
+                l.intensity = 5.2f;
+                l.color = new Color(0.90f, 0.95f, 1.0f);
+                l.shadows = LightShadows.None;
+            }
+            var mast = carrier.transform.Find("Mast_Tip");
+            if (mast != null)
+            {
+                var dot = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                Object.DestroyImmediate(dot.GetComponent<Collider>());
+                dot.transform.SetParent(mast, false);
+                dot.transform.localPosition = new Vector3(0f, 0.03f, 0f);
+                dot.transform.localScale = Vector3.one * 0.042f;
+                var bm = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+                bm.SetColor("_BaseColor", new Color(1.0f, 0.22f, 0.16f));
+                dot.GetComponent<MeshRenderer>().sharedMaterial = bm;
+            }
+        }
+        return carrier;
+    }
+
+    private static void SaveCamPng(Camera cam, int w, int h, string outPath)
+    {
+        var rt = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32) { antiAliasing = 8 };
         rt.Create();
         cam.targetTexture = rt;
         cam.Render();
         RenderTexture.active = rt;
-        var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
-        tex.ReadPixels(new Rect(0, 0, size, size), 0, 0);
+        var tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+        tex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
         tex.Apply();
         RenderTexture.active = null;
-        Directory.CreateDirectory(Path.GetDirectoryName(IconSrcPath));
-        File.WriteAllBytes(IconSrcPath, tex.EncodeToPNG());
+        Directory.CreateDirectory(Path.GetDirectoryName(outPath));
+        File.WriteAllBytes(outPath, tex.EncodeToPNG());
         Object.DestroyImmediate(tex);
         cam.targetTexture = null;
         rt.Release();
         Object.DestroyImmediate(rt);
-        Debug.Log($"[ACBundle] Icon source rendered -> {IconSrcPath}");
     }
 
     private static Texture2D LoadTex(string name)

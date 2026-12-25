@@ -1,18 +1,18 @@
 # AircraftCarrier（航空母舰防线）设计规格书
 
-> 状态：首版可玩实现（v1.0.0）
+> 状态：v1.1.0（9×3 优雅修长版 + 8 机编队 + 两步原生交互 + 升级光效/特效）
 > 关联词汇表：[CONTEXT.md](../../CONTEXT.md)
-> 关联决策：[ADR-0001](../adr/0001-hard-surface-v36-fbx-urp-pipeline.md)、[ADR-0002](../adr/0002-single-configid-with-companion-upgrade-store.md)、[ADR-0003](../adr/0003-detached-runtime-drone-entities-and-raycast-selection.md)、[ADR-0004](../adr/0004-native-ugui-command-panel-over-webview-injection.md)
+> 关联决策：[ADR-0001](../adr/0001-hard-surface-v36-fbx-urp-pipeline.md)、[ADR-0002](../adr/0002-single-configid-with-companion-upgrade-store.md)、[ADR-0003](../adr/0003-detached-runtime-drone-entities-and-raycast-selection.md)、[ADR-0005](../adr/0005-vuplex-webview-overlay-matching-dronehub.md)
 
 ## 1. 产品定位与核心功能
 
-面向 Survival Log（生存日志）的门外超大型防御设施 Mod，新增可制作、可摆放、可升级、可被啃咬的陆基航空母舰（占地 `6×3` 格）。
+面向 Survival Log（生存日志）的门外超大型防御设施 Mod，新增可制作、可摆放、可升级、可被啃咬的陆基航空母舰（占地 `9×3` 格，`6.09m × 1.90m`）。
 
 四大核心系统：
-1. **门外超大型防御建筑**：ID `99020`，`SlotType = 10`，占 `6×3` 防御格，支持点选、查看耐久、修理、加固、搬动、拆除、被全部丧尸啃咬，附专属 `256×256` 物品图标。
-2. **航母 3 阶升级与垂发导弹**：消耗游戏内材料升阶（Lv1→Lv3），提升耐久、解锁甲板活跃机位（`2 → 4 → 6`）与前甲板 VLS 垂发追踪导弹（Lv2 单发、Lv3 三联装齐射）。
-3. **舰载无人机自动作战与返航补弹**：门外丧尸进入侦测半径后，活跃无人机自动垂直起飞、飞向丧尸上方盘旋攻击，消耗固定载弹量；机身背部 5 格微 LED 指示余弹（零 Point Light 散光）；空弹或清场后自动返航降落补弹。
-4. **单架无人机独立选中与多弹种独立升级**：左键直接点击甲板或空中任意一架无人机即可打开专属配置面板，独立切换 **普通子弹 / 爆炸弹 / 燃烧弹**，三条弹种分支独立升至 Lv5，切换弹种保留已有等级。
+1. **门外超大型防御建筑**：ID `99020`，`SlotType = 10`，占 `9×3` 防御格（兼容全部基地地图），干净 4K 无 Crunch 军工钢板甲板，3 点舰岛夜间甲板照明灯，附专属 `256×256` 物品图标。
+2. **航母 3 阶升级与垂发导弹**：Lv1（4 机位 / HP 600）→ Lv2（6 机位 / HP 1100 / 双联 VLS）→ Lv3（8 机位 / HP 1800 / 四联 VLS 齐射）。
+3. **舰载无人机自动作战、高级特效与返航补弹**：8 架独立武装无人机（`2×4` 排布，间距 `0.98m`），支持枪口闪光、高速飞弹、三层爆炸冲击波、动态跳动火焰区与背部 5 格 LED 余弹指示（零散光）。
+4. **原生两步交互与游戏同款 WebView 面板**：航母经 `Reducer_Web_SelectMenu` 注入「航母总控」免跑动直开 `DroneHub` 风格面板；无人机左键先亮 3D 琥珀金光环并出迷你浮窗，点击「武装升级」再开单机页切弹升级。
 
 ## 2. 配置表与 ID 分配
 

@@ -13,13 +13,13 @@ using Object = UnityEngine.Object;
 
 namespace SurvivalLog.AircraftCarrier;
 
-/// <summary>航空母舰防线：门外 6×3 航母、3 阶升级、6 架独立武装无人机与 VLS 垂发导弹。</summary>
+/// <summary>航空母舰防线：门外 9×3 航母、3 阶升级、8 架独立武装无人机与 VLS 垂发导弹。</summary>
 [BepInPlugin(Guid, Name, Version)]
 public sealed class AircraftCarrierPlugin : BasePlugin
 {
     public const string Guid = "com.local.survivallog.aircraftcarrier";
     public const string Name = "AircraftCarrier";
-    public const string Version = "1.0.0";
+    public const string Version = "1.1.0";
 
     internal static new ManualLogSource Log;
     internal static ConfigEntry<bool> Enabled;
@@ -85,7 +85,10 @@ public sealed class AircraftCarrierPlugin : BasePlugin
         Register<DroneUnit>();
         Register<VlsMissileFx>();
         Register<DroneTracerFx>();
+        Register<DroneProjectileFx>();
         Register<TransientSphereFx>();
+        Register<ShockwaveRingFx>();
+        Register<BurnFlameFx>();
     }
 
     private static void Register<T>() where T : class

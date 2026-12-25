@@ -111,7 +111,7 @@ internal sealed class CarrierSaveData
     }
 }
 
-/// <summary>航母与 6 架无人机三弹种进度的伴生 JSON 账本（零 Unity/BepInEx 依赖，支持原子写与跨槽融合）。</summary>
+/// <summary>航母与 8 架无人机三弹种进度的伴生 JSON 账本（零 Unity/BepInEx 依赖，支持原子写与跨槽融合）。</summary>
 internal sealed class CarrierSaveStore
 {
     private readonly string _jsonPath;

@@ -48,11 +48,11 @@ internal sealed class AmmoLevelSpec
     internal CostItem[] UpgradeCost { get; init; } = Array.Empty<CostItem>();
 }
 
-/// <summary>航母升阶（Lv1~3）与无人机三弹种分支（Lv1~5）的纯托管数值与升级材料定义。</summary>
+/// <summary>航母升阶（Lv1~3，9×3 八机位）与无人机三弹种分支（Lv1~5）的纯托管数值与升级材料定义。</summary>
 internal static class CarrierRules
 {
     internal const int MaxCarrierLevel = 3;
-    internal const int MaxDronePads = 6;
+    internal const int MaxDronePads = 8;
     internal const int MaxAmmoLevel = 5;
     internal const int AmmoBranchCount = 3;
 
@@ -62,7 +62,7 @@ internal static class CarrierRules
         {
             Level = 1,
             MaxHp = 600,
-            ActivePads = 2,
+            ActivePads = 4,
             VlsSalvoCount = 0,
             VlsDamage = 0,
             VlsRange = 0f,
@@ -73,13 +73,13 @@ internal static class CarrierRules
         new()
         {
             Level = 2,
-            MaxHp = 1000,
-            ActivePads = 4,
-            VlsSalvoCount = 1,
-            VlsDamage = 140,
-            VlsRange = 18f,
-            VlsRadius = 2.4f,
-            VlsCooldown = 6.5f,
+            MaxHp = 1100,
+            ActivePads = 6,
+            VlsSalvoCount = 2,
+            VlsDamage = 145,
+            VlsRange = 19f,
+            VlsRadius = 2.5f,
+            VlsCooldown = 6.2f,
             UpgradeCost = new[]
             {
                 new CostItem(20373, 6), // 不锈钢板
@@ -91,13 +91,13 @@ internal static class CarrierRules
         new()
         {
             Level = 3,
-            MaxHp = 1500,
-            ActivePads = 6,
-            VlsSalvoCount = 3,
-            VlsDamage = 180,
-            VlsRange = 24f,
-            VlsRadius = 2.8f,
-            VlsCooldown = 5.5f,
+            MaxHp = 1800,
+            ActivePads = 8,
+            VlsSalvoCount = 4,
+            VlsDamage = 185,
+            VlsRange = 25f,
+            VlsRadius = 2.9f,
+            VlsCooldown = 5.2f,
             UpgradeCost = new[]
             {
                 new CostItem(9009, 2),  // 核心芯片
