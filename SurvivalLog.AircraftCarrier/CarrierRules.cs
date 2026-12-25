@@ -10,6 +10,26 @@ internal enum AmmoType
     Incendiary = 2
 }
 
+internal enum ArmorySlot
+{
+    Normal = 0,
+    Explosive = 1,
+    Incendiary = 2,
+    Missile = 3
+}
+
+internal sealed class ArmorySpec
+{
+    internal ArmorySlot Slot { get; init; }
+    internal int ItemId { get; init; }
+    internal string Name { get; init; }
+    internal int PerPack { get; init; }
+    internal int Capacity { get; init; }
+    internal string Unit { get; init; }
+    internal string PackUnit { get; init; }
+    internal string WebIcon { get; init; }
+}
+
 internal readonly struct CostItem
 {
     internal CostItem(int itemId, int count)
@@ -58,6 +78,15 @@ internal static class CarrierRules
     internal const int MaxDronePads = 8;
     internal const int MaxAmmoLevel = 5;
     internal const int AmmoBranchCount = 3;
+    internal const int ArmorySlotCount = 4;
+
+    private static readonly ArmorySpec[] ArmorySpecs =
+    {
+        new() { Slot = ArmorySlot.Normal,     ItemId = 26133, Name = "子弹",     PerPack = 100, Capacity = 10000, Unit = "发", PackUnit = "盒", WebIcon = "../../Res/Material/UI_Item_Icon_Mat_zidan.png" },
+        new() { Slot = ArmorySlot.Explosive,  ItemId = 99022, Name = "爆炸弹",   PerPack = 20,  Capacity = 2000,  Unit = "发", PackUnit = "盒", WebIcon = "../../Res/Icon/ac_ammo_explosive.png" },
+        new() { Slot = ArmorySlot.Incendiary, ItemId = 99023, Name = "燃烧弹",   PerPack = 15,  Capacity = 1500,  Unit = "发", PackUnit = "盒", WebIcon = "../../Res/Icon/ac_ammo_incendiary.png" },
+        new() { Slot = ArmorySlot.Missile,    ItemId = 99024, Name = "巡航导弹", PerPack = 1,   Capacity = 100,   Unit = "枚", PackUnit = "枚", WebIcon = "../../Res/Icon/ac_ammo_missile.png" },
+    };
 
     private static readonly CarrierTierSpec[] Tiers =
     {
@@ -82,9 +111,9 @@ internal static class CarrierRules
             MaxHp = 11000,
             ActivePads = 6,
             VlsSalvoCount = 1,
-            VlsMaxStock = 6,
-            VlsRechargeGameSec = 7200,     // 游戏时间 2 小时（约 60 真实秒）恢复 1 枚
-            VlsFireIntervalGameSec = 1800, // 游戏时间 30 分钟（约 15 真实秒，并受 12 秒真实冷却保底）
+            VlsMaxStock = 4,
+            VlsRechargeGameSec = 3600,
+            VlsFireIntervalGameSec = 1800,
             VlsDamage = 480,
             VlsRange = 26f,
             VlsRadius = 4.5f,
@@ -97,9 +126,9 @@ internal static class CarrierRules
             MaxHp = 18000,
             ActivePads = 8,
             VlsSalvoCount = 1,
-            VlsMaxStock = 10,
-            VlsRechargeGameSec = 5400,     // 游戏时间 1.5 小时（约 45 真实秒）恢复 1 枚
-            VlsFireIntervalGameSec = 1800, // 游戏时间 30 分钟（约 15 真实秒，并受 12 秒真实冷却保底）
+            VlsMaxStock = 4,
+            VlsRechargeGameSec = 3600,
+            VlsFireIntervalGameSec = 1800,
             VlsDamage = 720,
             VlsRange = 34f,
             VlsRadius = 5.4f,
@@ -151,7 +180,38 @@ internal static class CarrierRules
         [26133] = "子弹",
         [26134] = "土制炸药",
         [26140] = "强效土制炸药",
+        [15504] = "普通酒精",
+        [99022] = "爆炸弹",
+        [99023] = "燃烧弹",
+        [99024] = "巡航导弹",
     };
+
+    internal static ArmorySpec GetArmorySpec(ArmorySlot slot) =>
+        ArmorySpecs[Math.Clamp((int)slot, 0, ArmorySlotCount - 1)];
+
+    internal static ArmorySlot ToArmorySlot(AmmoType ammo) => ammo switch
+    {
+        AmmoType.Explosive => ArmorySlot.Explosive,
+        AmmoType.Incendiary => ArmorySlot.Incendiary,
+        _ => ArmorySlot.Normal
+    };
+
+    internal static int ComputeDepositPacks(int stock, int cap, int perPack, int bagHave, int reqPacks)
+    {
+        if (perPack <= 0 || bagHave <= 0 || stock >= cap) return 0;
+        var roomPacks = (cap - stock) / perPack;
+        if (roomPacks <= 0) return 0;
+        var want = reqPacks <= 0 ? roomPacks : Math.Min(reqPacks, roomPacks);
+        return Math.Min(want, bagHave);
+    }
+
+    internal static int ComputeWithdrawPacks(int stock, int perPack, int reqPacks)
+    {
+        if (perPack <= 0 || stock < perPack) return 0;
+        var availPacks = stock / perPack;
+        var want = reqPacks <= 0 ? availPacks : Math.Min(reqPacks, availPacks);
+        return Math.Max(0, want);
+    }
 
     internal static int ClampCarrierLevel(int lv) => Math.Clamp(lv, 1, MaxCarrierLevel);
     internal static int ClampAmmoLevel(int lv) => Math.Clamp(lv, 1, MaxAmmoLevel);

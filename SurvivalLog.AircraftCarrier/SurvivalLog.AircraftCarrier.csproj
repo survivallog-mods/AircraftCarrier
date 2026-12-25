@@ -24,6 +24,9 @@
     <EmbeddedResource Include="modcenter.json" />
     <EmbeddedResource Include="carrier_panel.js" LogicalName="SurvivalLog.AircraftCarrier.carrier_panel.js" />
     <EmbeddedResource Include="Resources\ac_aircraft_carrier.png" />
+    <EmbeddedResource Include="Resources\ac_ammo_explosive.png" />
+    <EmbeddedResource Include="Resources\ac_ammo_incendiary.png" />
+    <EmbeddedResource Include="Resources\ac_ammo_missile.png" />
     <EmbeddedResource Include="..\_tools\ACAssets\BundleOutput\aircraftcarrier_assets" LogicalName="SurvivalLog.AircraftCarrier.Resources.aircraftcarrier_assets" />
   </ItemGroup>
 
@@ -62,6 +65,10 @@
     </Reference>
     <Reference Include="UnityEngine.AssetBundleModule">
       <HintPath>E:\SteamLibrary\steamapps\common\Survival Log\BepInEx\interop\UnityEngine.AssetBundleModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.ParticleSystemModule">
+      <HintPath>E:\SteamLibrary\steamapps\common\Survival Log\BepInEx\interop\UnityEngine.ParticleSystemModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="UnityEngine.PhysicsModule">

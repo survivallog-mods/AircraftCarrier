@@ -13,13 +13,13 @@ public sealed class CarrierRulesTests
         var lv3 = CarrierRules.GetTier(3);
 
         Assert.Equal(4, lv1.ActivePads);
-        Assert.Equal(0, lv1.VlsMaxStock);
+        Assert.Equal(0, lv1.VlsSalvoCount);
         Assert.Equal(6, lv2.ActivePads);
-        Assert.Equal(6, lv2.VlsMaxStock);
-        Assert.Equal(7200, lv2.VlsRechargeGameSec);
+        Assert.Equal(4, lv2.VlsMaxStock);
+        Assert.Equal(3600, lv2.VlsRechargeGameSec);
         Assert.Equal(8, lv3.ActivePads);
-        Assert.Equal(10, lv3.VlsMaxStock);
-        Assert.Equal(5400, lv3.VlsRechargeGameSec);
+        Assert.Equal(4, lv3.VlsMaxStock);
+        Assert.Equal(3600, lv3.VlsRechargeGameSec);
         Assert.True(lv2.VlsDamage < lv3.VlsDamage && lv2.VlsRadius < lv3.VlsRadius);
         Assert.Equal(6000, lv1.MaxHp);
         Assert.Equal(11000, lv2.MaxHp);

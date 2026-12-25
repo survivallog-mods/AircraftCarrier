@@ -73,6 +73,31 @@ internal static class CarrierInventory
         }
     }
 
+    internal static bool TryGiveItem(int itemConfigId, int count, int useTimes)
+    {
+        if (count <= 0) return true;
+        var im = Im();
+        if (im == null) return false;
+        try
+        {
+            var world = BaseSingleton<BattleLogicWorld>.Instance;
+            var leader = world?._AgentManager?.GetLeadingRoleId() ?? 0;
+            if (leader <= 0) return false;
+            if (!im.CanBagAcceptNewItem(leader, itemConfigId, count)) return false;
+            var startTime = 0;
+            try { startTime = world._GameTimeManager.GetTotalSeconds(); } catch { }
+            return im.TryAddItemToBag(
+                leader, itemConfigId, count, startTime, -1,
+                useTimes, 1f, null, useTimes, null, null,
+                -1, 0, false, false, false, false, 0, 0, false);
+        }
+        catch (Exception e)
+        {
+            AircraftCarrierPlugin.Trace("[AC] TryGiveItem: " + e.Message);
+            return false;
+        }
+    }
+
     internal static string FormatCostStatus(CostItem[] cost)
     {
         var req = CarrierRules.ToCostDict(cost);

@@ -94,7 +94,7 @@ internal static class CarrierWebUi
         if (sp.z < 0f) return false;
         var dx = Mathf.Abs(mousePos.x - sp.x);
         var dy = mousePos.y - sp.y;
-        return dx <= 92f && dy >= -8f && dy <= 118f;
+        return dx <= 86f && dy >= -8f && dy <= 82f;
     }
 
     internal static void HidePopover()
@@ -192,6 +192,25 @@ internal static class CarrierWebUi
                 case "upgrade_ammo":
                     if (_activeCarrier != null && _selectedPad >= 0) { _activeCarrier.TryUpgradeDroneAmmo(_selectedPad, out _); PushNow(force: true); }
                     break;
+                case "deposit_ammo":
+                    if (_activeCarrier != null && root.TryGetProperty("slot", out var dsProp))
+                    {
+                        var packs = root.TryGetProperty("packs", out var dpProp) ? dpProp.GetInt32() : 1;
+                        CarrierArmory.TryDeposit(_activeCarrier, (ArmorySlot)Mathf.Clamp(dsProp.GetInt32(), 0, 3), packs, out _);
+                        PushNow(force: true);
+                    }
+                    break;
+                case "withdraw_ammo":
+                    if (_activeCarrier != null && root.TryGetProperty("slot", out var wsProp))
+                    {
+                        var packs = root.TryGetProperty("packs", out var wpProp) ? wpProp.GetInt32() : 1;
+                        CarrierArmory.TryWithdraw(_activeCarrier, (ArmorySlot)Mathf.Clamp(wsProp.GetInt32(), 0, 3), packs, out _);
+                        PushNow(force: true);
+                    }
+                    break;
+                case "deposit_all_ammo":
+                    if (_activeCarrier != null) { CarrierArmory.TryDepositAll(_activeCarrier, out _); PushNow(force: true); }
+                    break;
             }
         }
         catch (Exception e) { AircraftCarrierPlugin.Trace("[AC] WebUI cmd: " + e.Message); }
@@ -218,12 +237,13 @@ internal static class CarrierWebUi
         if (_popoverDrone != null)
         {
             var dd = _popoverDrone.SaveData;
-            var st = DroneUnit.StateText(_popoverDrone.State);
+            var st = _popoverDrone.GetDisplayState();
+            var shortAmmo = dd.CurrentAmmo switch { AmmoType.Explosive => "爆炸", AmmoType.Incendiary => "燃烧", _ => "子弹" };
             stateKey = $"D|{_popoverDrone.PadIndex}|{st}|{dd.CurrentAmmo}|{dd.GetLevel(dd.CurrentAmmo)}";
             Sb.Append("{\"open\":true,\"kind\":\"drone\",\"x\":").Append(F(xPct)).Append(",\"y\":").Append(F(yPct))
               .Append(",\"pad\":").Append(_popoverDrone.PadIndex)
               .Append(",\"state\":\"").Append(Esc(st))
-              .Append("\",\"ammoName\":\"").Append(Esc(CarrierRules.AmmoName(dd.CurrentAmmo)))
+              .Append("\",\"ammoName\":\"").Append(shortAmmo)
               .Append("\",\"ammoLv\":").Append(dd.GetLevel(dd.CurrentAmmo)).Append('}');
         }
         else if (_popoverCarrier != null)
@@ -318,15 +338,20 @@ internal static class CarrierWebUi
           .Append(",\"curHp\":").Append(curHp)
           .Append(",\"maxHp\":").Append(maxHp)
           .Append(",\"activePads\":").Append(tier.ActivePads)
-          .Append(",\"vlsStock\":").Append(_activeCarrier.VlsStock)
-          .Append(",\"vlsMaxStock\":").Append(tier.VlsMaxStock)
-          .Append(",\"vlsNextMin\":").Append(_activeCarrier.VlsNextRechargeMinutes)
+          .Append(",\"vlsTube\":").Append(_activeCarrier.VlsTubeReady)
+          .Append(",\"vlsTubeMax\":").Append(tier.VlsMaxStock)
+          .Append(",\"vlsLoadMin\":").Append(_activeCarrier.VlsNextLoadMinutes)
+          .Append(",\"vlsStock\":").Append(_activeCarrier.VlsArmoryStock)
+          .Append(",\"vlsMaxStock\":").Append(CarrierRules.GetArmorySpec(ArmorySlot.Missile).Capacity)
+          .Append(",\"vlsUnlocked\":").Append(B(tier.VlsSalvoCount > 0))
           .Append(",\"vlsDmg\":").Append(tier.VlsDamage)
           .Append(",\"vlsRange\":").Append(F(tier.VlsRange))
           .Append(",\"maxed\":").Append(B(nextTier == null))
           .Append(",\"canUpgrade\":").Append(B(canUpCarrier))
           .Append(",\"costs\":");
         AppendCosts(Sb, nextTier?.UpgradeCost);
+        Sb.Append(",\"armory\":");
+        CarrierArmory.AppendSnapshotJson(Sb, _activeCarrier);
 
         Sb.Append(",\"pads\":[");
         for (var i = 0; i < CarrierRules.MaxDronePads; i++)
@@ -336,7 +361,7 @@ internal static class CarrierWebUi
             var dd = data.GetDrone(i);
             var ammo = dd.CurrentAmmo;
             var lv = dd.GetLevel(ammo);
-            var st = d != null ? DroneUnit.StateText(d.State) : "甲板待命";
+            var st = d != null ? d.GetDisplayState() : "甲板待命";
             var maxA = d != null ? d.MaxAmmo : CarrierRules.GetAmmoSpec(ammo, lv).MaxAmmo;
             Sb.Append("{\"idx\":").Append(i)
               .Append(",\"unlocked\":").Append(B(i < tier.ActivePads))
@@ -358,13 +383,16 @@ internal static class CarrierWebUi
             var spec = CarrierRules.GetAmmoSpec(ammo, lv);
             var next = CarrierRules.GetNextAmmoSpec(ammo, lv);
             var canUp = next != null && CarrierInventory.CanAfford(next.UpgradeCost);
+            var armSpec = CarrierRules.GetArmorySpec(CarrierRules.ToArmorySlot(ammo));
             Sb.Append("{\"pad\":").Append(_selectedPad)
-              .Append(",\"state\":\"").Append(Esc(d != null ? DroneUnit.StateText(d.State) : "甲板待命"))
+              .Append(",\"state\":\"").Append(Esc(d != null ? d.GetDisplayState() : "甲板待命"))
               .Append("\",\"ammo\":").Append((int)ammo)
               .Append(",\"ammoLv\":").Append(lv)
-              .Append(",\"ammoLeft\":").Append(d != null ? d.AmmoLeft : spec.MaxAmmo)
+              .Append(",\"ammoLeft\":").Append(d != null ? d.AmmoLeft : dd.AmmoLeft)
               .Append(",\"maxAmmo\":").Append(spec.MaxAmmo)
-              .Append(",\"dmg\":").Append(spec.Damage)
+              .Append(",\"armoryStock\":").Append(CarrierArmory.GetStock(_activeCarrier, ammo))
+              .Append(",\"armoryUnit\":\"").Append(Esc(armSpec.Unit))
+              .Append("\",\"dmg\":").Append(spec.Damage)
               .Append(",\"burnDps\":").Append(F(spec.BurnDps))
               .Append(",\"radius\":").Append(F(spec.Radius))
               .Append(",\"interval\":").Append(F(spec.FireInterval))

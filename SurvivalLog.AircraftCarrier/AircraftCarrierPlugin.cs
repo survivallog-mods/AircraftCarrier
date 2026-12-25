@@ -126,6 +126,7 @@ internal static class WorldGeneration
                 _gen++;
                 CarrierCombatHelper.ClearAll();
                 VlsMissileFx.ClearAll();
+                MissileExplosionFx.ClearAll();
                 DroneWeaponFx.ClearAll();
                 AircraftCarrierPlugin.SaveStore?.MergeMaxInto(Key);
             }
@@ -146,6 +147,7 @@ internal sealed class AcTicker : MonoBehaviour
         WorldGeneration.Poll();
         var dt = Time.deltaTime;
         DroneWeaponFx.Tick(dt);
+        MissileExplosionFx.Tick(dt);
         VlsMissileFx.Tick(dt);
         CarrierCombatHelper.TickBurns(dt);
         CarrierSelectionHook.Tick();

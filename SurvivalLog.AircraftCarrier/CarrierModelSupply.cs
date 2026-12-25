@@ -19,7 +19,7 @@ internal static class CarrierModelSupply
         new(new Vector3(6.18f, 1.38f, 1.79f), new Vector3(0f, 0.69f, 0f), 2.15f, 1.0f);
 
     private static AssetBundle _bundle;
-    private static GameObject _carrierTpl, _droneTpl, _missileTpl;
+    private static GameObject _carrierTpl, _droneTpl, _missileTpl, _explosionTpl;
     private static Texture2D _tUnder, _tDeck, _tPaint, _tHull, _tIsland, _tDecal, _tDoor;
     private static Texture2D _dAlbedo, _dNormal, _dAo, _dEmis;
     private static Texture2D _mRockAlb, _mRockNrm, _mBoostAlb, _mBoostNrm;
@@ -33,6 +33,7 @@ internal static class CarrierModelSupply
     internal static void Arm() => _armed = true;
     internal static GameObject DroneTemplate { get { EnsureLoaded(); return _droneTpl; } }
     internal static GameObject MissileTemplate { get { EnsureLoaded(); return _missileTpl; } }
+    internal static GameObject MissileExplosionTemplate { get { EnsureLoaded(); return _explosionTpl; } }
     internal static Material FxFlashMat { get { EnsureLoaded(); return _fxFlash; } }
     internal static Material FxGlowMat { get { EnsureLoaded(); return _fxGlow; } }
     internal static Material FxSmokeMat { get { EnsureLoaded(); return _fxSmoke; } }
@@ -155,6 +156,9 @@ internal static class CarrierModelSupply
         Reg("white_light",        "NM_WhiteLight",  _bWhite  ?? LitCol("AC_WL", new Color(0.96f, 0.96f, 0.92f), 0f, 0.5f));
         Reg("red_light",          "NM_RedLight",    _bRed    ?? LitCol("AC_RL", new Color(0.95f, 0.24f, 0.14f), 0f, 0.5f));
         Reg("blue_light",         "NM_BlueLight",   _bBlue   ?? LitCol("AC_BL", new Color(0.32f, 0.88f, 1f), 0f, 0.5f));
+        Reg("mk41_frame",         "NM_VlsFrame",    LitCol("AC_VlsFrame", new Color(0.45f, 0.46f, 0.47f), 0.20f, 0.30f));
+        Reg("mk41_lid",           "NM_VlsLid",      LitCol("AC_VlsLid",   new Color(0.54f, 0.55f, 0.56f), 0.24f, 0.34f));
+        Reg("mk41_inner",         "NM_VlsInner",    LitCol("AC_VlsInner", new Color(0.28f, 0.29f, 0.31f), 0.18f, 0.24f));
     }
 
     private static void ApplyCarrierMaterials(GameObject inst)
@@ -165,8 +169,21 @@ internal static class CarrierModelSupply
         {
             var src = mr.sharedMaterials;
             var dst = new Material[src.Length];
+            Material mk41Override = null;
+            var gName = mr.gameObject.name;
+            if (gName.StartsWith("Mk41_", StringComparison.OrdinalIgnoreCase))
+            {
+                if (gName.StartsWith("Mk41_Lid", StringComparison.OrdinalIgnoreCase))
+                    CarrierMats.TryGetValue("mk41_lid", out mk41Override);
+                else if (gName.StartsWith("Mk41_Collar", StringComparison.OrdinalIgnoreCase)
+                         || gName.Equals("Mk41_Floor", StringComparison.OrdinalIgnoreCase))
+                    CarrierMats.TryGetValue("mk41_inner", out mk41Override);
+                else
+                    CarrierMats.TryGetValue("mk41_frame", out mk41Override);
+            }
             for (var i = 0; i < src.Length; i++)
             {
+                if (mk41Override != null) { dst[i] = mk41Override; continue; }
                 var n = src[i] != null ? src[i].name : "";
                 Material hit = null;
                 if (CarrierMats.TryGetValue(n, out var exact)) hit = exact;
@@ -215,6 +232,7 @@ internal static class CarrierModelSupply
                 var go = _bundle.LoadAsset(names[i])?.TryCast<GameObject>();
                 if (nl.Contains("carrierprefab")) _carrierTpl = go;
                 else if (nl.Contains("droneprefab")) _droneTpl = go;
+                else if (nl.Contains("missileexplosionprefab")) _explosionTpl = go;
                 else if (nl.Contains("missileprefab")) _missileTpl = go;
             }
             else if (nl.EndsWith(".mat"))

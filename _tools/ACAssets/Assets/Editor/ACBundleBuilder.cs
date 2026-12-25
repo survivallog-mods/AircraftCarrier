@@ -20,6 +20,7 @@ public static class ACBundleBuilder
     private const string BundleName = "aircraftcarrier_assets";
     private const string BundleOutDir = "BundleOutput";
     private const string IconSrcPath = @"E:\Game\Mod\survivallog-mods\AircraftCarrier\work\nimitz\icon_src.png";
+    private const string MissileIconSrcPath = @"E:\Game\Mod\survivallog-mods\AircraftCarrier\work\nimitz\missile_icon_src.png";
     private const string ReviewDir = @"E:\Game\Mod\survivallog-mods\AircraftCarrier\work\nimitz\review";
 
     private static void EnsureUrp()
@@ -51,17 +52,18 @@ public static class ACBundleBuilder
         var carrierPrefab = BuildCarrierPrefab(carrierMats);
         var dronePrefab = BuildDronePrefab(droneMat);
         var missilePrefab = BuildMissilePrefab(missileMats);
+        var (expPrefab, expMats, expTexPaths) = ACExplosionBuilder.Build();
 
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
 
-        MarkBundleAssets(carrierPrefab, dronePrefab, missilePrefab, carrierMats, missileMats, fxMats);
+        MarkBundleAssets(carrierPrefab, dronePrefab, missilePrefab, expPrefab, carrierMats, missileMats, fxMats, expMats, expTexPaths);
 
         var outFull = Path.GetFullPath(BundleOutDir);
         Directory.CreateDirectory(outFull);
         var manifest = BuildPipeline.BuildAssetBundles(
             outFull,
-            BuildAssetBundleOptions.ChunkBasedCompression,
+            BuildAssetBundleOptions.None,
             BuildTarget.StandaloneWindows64);
         if (manifest == null) throw new Exception("BuildAssetBundles returned null");
 
@@ -70,7 +72,9 @@ public static class ACBundleBuilder
         Debug.Log($"[ACBundle] Built {bundlePath} size={new FileInfo(bundlePath).Length / (1024.0 * 1024.0):F2} MB");
 
         RenderIcon(carrierPrefab, dronePrefab, carrierMats, droneMat);
+        RenderMissileIcon(missilePrefab);
         RenderReviewShots(carrierPrefab, dronePrefab, carrierMats, droneMat);
+        ACExplosionPreview.RenderAll(expPrefab);
     }
 
     private static void ConfigureTextures()
@@ -171,6 +175,9 @@ public static class ACBundleBuilder
             ["white_light"]        = BuildCustomUnlit("NM_WhiteLight",   new Color(0.96f, 0.96f, 0.92f)),
             ["red_light"]          = BuildCustomUnlit("NM_RedLight",     new Color(0.95f, 0.24f, 0.14f)),
             ["blue_light"]         = BuildCustomUnlit("NM_BlueLight",    new Color(0.32f, 0.88f, 1.00f)),
+            ["mk41_frame"]         = BuildSimpleLitMat("NM_VlsFrame",    new Color(0.45f, 0.46f, 0.47f), 0.20f, 0.30f),
+            ["mk41_lid"]           = BuildSimpleLitMat("NM_VlsLid",      new Color(0.54f, 0.55f, 0.56f), 0.24f, 0.34f),
+            ["mk41_inner"]         = BuildSimpleLitMat("NM_VlsInner",    new Color(0.28f, 0.29f, 0.31f), 0.18f, 0.24f),
         };
         return map;
     }
@@ -439,8 +446,21 @@ public static class ACBundleBuilder
         {
             var src = mr.sharedMaterials;
             var dst = new Material[src.Length];
+            Material mk41Override = null;
+            var gName = mr.gameObject.name;
+            if (gName.StartsWith("Mk41_", StringComparison.OrdinalIgnoreCase))
+            {
+                if (gName.StartsWith("Mk41_Lid", StringComparison.OrdinalIgnoreCase))
+                    map.TryGetValue("mk41_lid", out mk41Override);
+                else if (gName.StartsWith("Mk41_Collar", StringComparison.OrdinalIgnoreCase)
+                         || gName.Equals("Mk41_Floor", StringComparison.OrdinalIgnoreCase))
+                    map.TryGetValue("mk41_inner", out mk41Override);
+                else
+                    map.TryGetValue("mk41_frame", out mk41Override);
+            }
             for (int i = 0; i < src.Length; i++)
             {
+                if (mk41Override != null) { dst[i] = mk41Override; continue; }
                 var n = src[i] != null ? src[i].name : "";
                 Material matched = null;
                 if (map.TryGetValue(n, out var exact)) matched = exact;
@@ -455,20 +475,15 @@ public static class ACBundleBuilder
         }
     }
 
-    private static void MarkBundleAssets(GameObject carrierPrefab, GameObject dronePrefab, GameObject missilePrefab,
-        Dictionary<string, Material> carrierMats, Dictionary<string, Material> missileMats, List<Material> fxMats)
+    private static void MarkBundleAssets(GameObject carrierPrefab, GameObject dronePrefab, GameObject missilePrefab, GameObject expPrefab,
+        Dictionary<string, Material> carrierMats, Dictionary<string, Material> missileMats, List<Material> fxMats, List<Material> expMats, List<string> expTexPaths)
     {
-        foreach (var guid in AssetDatabase.FindAssets("", new[] { "Assets/CarrierV3" }))
-        {
-            var ai = AssetImporter.GetAtPath(AssetDatabase.GUIDToAssetPath(guid));
-            if (ai != null && !string.IsNullOrEmpty(ai.assetBundleName)) { ai.assetBundleName = ""; ai.SaveAndReimport(); }
-        }
-
         var paths = new List<string>
         {
             AssetDatabase.GetAssetPath(carrierPrefab),
             AssetDatabase.GetAssetPath(dronePrefab),
             AssetDatabase.GetAssetPath(missilePrefab),
+            AssetDatabase.GetAssetPath(expPrefab),
             $"{OutPrefabDir}/DroneBundleMat.mat",
             $"{OutPrefabDir}/DroneNavLedMat.mat",
             $"{NimitzTexDir}/Image_0_dark.png", $"{NimitzTexDir}/Image_1_lit.png", $"{NimitzTexDir}/Image_3_alpha.png",
@@ -478,17 +493,38 @@ public static class ACBundleBuilder
             $"{NimitzFxDir}/fx_flash.png", $"{NimitzFxDir}/fx_glow.png", $"{NimitzFxDir}/fx_smoke.png", $"{NimitzFxDir}/fx_reticle.png",
             $"{V2Dir}/drone_albedo.png", $"{V2Dir}/drone_normal.png", $"{V2Dir}/drone_ao.png", $"{V2Dir}/drone_emission.png",
         };
+        foreach (var p in expTexPaths) paths.Add(p);
         foreach (var m in carrierMats.Values) paths.Add(AssetDatabase.GetAssetPath(m));
         foreach (var m in missileMats.Values) paths.Add(AssetDatabase.GetAssetPath(m));
         foreach (var m in fxMats) paths.Add(AssetDatabase.GetAssetPath(m));
+        foreach (var m in expMats) paths.Add(AssetDatabase.GetAssetPath(m));
+
+        var keep = new HashSet<string>(paths, StringComparer.OrdinalIgnoreCase);
+        foreach (var bn in AssetDatabase.GetAllAssetBundleNames())
+        {
+            foreach (var oldPath in AssetDatabase.GetAssetPathsFromAssetBundle(bn))
+            {
+                if (keep.Contains(oldPath)) continue;
+                var ai = AssetImporter.GetAtPath(oldPath);
+                if (ai != null && !string.IsNullOrEmpty(ai.assetBundleName))
+                {
+                    ai.assetBundleName = "";
+                    ai.SaveAndReimport();
+                }
+            }
+        }
 
         foreach (var p in paths)
         {
             var ai = AssetImporter.GetAtPath(p);
             if (ai == null) throw new Exception("No importer: " + p);
-            ai.assetBundleName = BundleName;
-            ai.SaveAndReimport();
+            if (!string.Equals(ai.assetBundleName, BundleName, StringComparison.OrdinalIgnoreCase))
+            {
+                ai.assetBundleName = BundleName;
+                ai.SaveAndReimport();
+            }
         }
+        AssetDatabase.RemoveUnusedAssetBundleNames();
     }
 
     private static void RenderIcon(GameObject carrierPrefab, GameObject dronePrefab, Dictionary<string, Material> carrierMats, Material droneMat)
@@ -520,6 +556,33 @@ public static class ACBundleBuilder
         }
         cam.orthographicSize = Mathf.Max(ext.x, ext.y) * 1.00f;
         SaveCamPng(cam, 1024, 1024, IconSrcPath);
+    }
+
+    private static void RenderMissileIcon(GameObject missilePrefab)
+    {
+        EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+        SetupEnv(isNight: false);
+        RenderSettings.ambientSkyColor = new Color(0.68f, 0.72f, 0.78f);
+        RenderSettings.ambientEquatorColor = new Color(0.48f, 0.50f, 0.54f);
+        var m = Object.Instantiate(missilePrefab);
+        m.transform.position = Vector3.zero;
+        m.transform.rotation = Quaternion.Euler(-28f, -38f, 24f);
+        var cam = new GameObject("MissileIconCam").AddComponent<Camera>();
+        cam.clearFlags = CameraClearFlags.SolidColor;
+        cam.backgroundColor = new Color(0f, 0f, 0f, 0f);
+        cam.orthographic = true; cam.nearClipPlane = 0.05f; cam.farClipPlane = 50f; cam.allowHDR = false;
+        cam.transform.rotation = Quaternion.Euler(22f, 0f, 0f);
+        var b = GetWorldBounds(m);
+        cam.transform.position = b.center - cam.transform.forward * 6f;
+        var ext = Vector2.zero;
+        for (int i = 0; i < 8; i++)
+        {
+            var c = b.center + Vector3.Scale(b.extents, new Vector3((i & 1) == 0 ? -1f : 1f, (i & 2) == 0 ? -1f : 1f, (i & 4) == 0 ? -1f : 1f));
+            var lp = cam.transform.InverseTransformPoint(c);
+            ext.x = Mathf.Max(ext.x, Mathf.Abs(lp.x)); ext.y = Mathf.Max(ext.y, Mathf.Abs(lp.y));
+        }
+        cam.orthographicSize = Mathf.Max(ext.x, ext.y) * 1.08f;
+        SaveCamPng(cam, 512, 512, MissileIconSrcPath);
     }
 
     private static void RenderReviewShots(GameObject carrierPrefab, GameObject dronePrefab, Dictionary<string, Material> carrierMats, Material droneMat)

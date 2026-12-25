@@ -238,23 +238,21 @@ internal static class DroneWeaponFx
         catch { onArrive?.Invoke(); }
     }
 
-    /// <summary>真实官方爆炸特效：调用 FX_TD_TrapExplode + FX_Grenade_Explosive + 加色核心闪光。</summary>
+    /// <summary>物理多层次爆炸特效：优先使用 Houdini 8 层粒子 Prefab + 瞬态点光源，失败再回退官方粒子。</summary>
     internal static void SpawnExplosion(Vector3 center, float radius, bool large = false)
     {
+        if (MissileExplosionFx.Spawn(center, radius, large))
+            return;
+
         var now = Time.unscaledTime;
         var spawnNative = large || (now - _lastSmallExplodeTime >= 0.14f);
         if (!large && spawnNative) _lastSmallExplodeTime = now;
         var scale = Mathf.Clamp(radius * (large ? 0.52f : 0.44f), 0.72f, large ? 2.15f : 1.35f);
-        GameObject p1 = null, p2 = null;
         if (spawnNative)
         {
-            p1 = SpawnNativeFx(large ? FxExplodeBig : FxExplodeSmall, center + Vector3.up * 0.12f, scale, 3.0f);
-            p2 = SpawnNativeFx(FxGrenadeBoom, center + Vector3.up * 0.15f, scale * 0.95f, 2.8f);
-            SpawnNativeFx(FxSparks, center + Vector3.up * 0.35f, scale * 0.9f, 1.6f);
+            SpawnNativeFx(large ? FxExplodeBig : FxExplodeSmall, center + Vector3.up * 0.12f, scale, 3.0f);
+            SpawnNativeFx(FxGrenadeBoom, center + Vector3.up * 0.15f, scale * 0.95f, 2.8f);
         }
-        SpawnAdditiveBurst(center + Vector3.up * 0.45f, 0.35f, radius * (large ? 1.05f : 0.75f), 0.22f, new Color(1f, 0.72f, 0.26f, 0.92f));
-        if (p1 == null && p2 == null)
-            SpawnSoftSmoke(center + Vector3.up * 0.5f, 0.4f, radius * 1.1f, 1.1f, new Color(0.24f, 0.23f, 0.22f, 0.65f), riseSpeed: 1.4f);
     }
 
     /// <summary>燃烧弹真实地面火焰区：调用官方 FX_Molotov_Burn + FX_FireCluster。</summary>

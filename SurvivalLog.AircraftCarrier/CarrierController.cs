@@ -31,24 +31,19 @@ internal sealed class CarrierController : MonoBehaviour
     public CarrierController(IntPtr p) : base(p) { }
     public CarrierController() { }
 
-    internal int VlsStock
-    {
-        get
-        {
-            var tier = CarrierRules.GetTier(SaveData.Level);
-            if (tier.VlsMaxStock <= 0) return 0;
-            if (SaveData.VlsStock < 0) SaveData.VlsStock = tier.VlsMaxStock;
-            return Math.Clamp(SaveData.VlsStock, 0, tier.VlsMaxStock);
-        }
-    }
+    internal int VlsTubeReady => SaveData.VlsTubeReady;
+    internal int VlsArmoryStock => SaveData.GetArmory(ArmorySlot.Missile);
+    internal int VlsStock => VlsArmoryStock;
+    internal bool IsUnlimitedAmmo => AircraftCarrierPlugin.AmmoConsumeEnabled != null && !AircraftCarrierPlugin.AmmoConsumeEnabled.Value;
 
-    internal int VlsNextRechargeMinutes
+    internal int VlsNextLoadMinutes
     {
         get
         {
             var tier = CarrierRules.GetTier(SaveData.Level);
-            if (tier.VlsMaxStock <= 0 || tier.VlsRechargeGameSec <= 0 || VlsStock >= tier.VlsMaxStock) return 0;
-            var remSec = Math.Max(0, tier.VlsRechargeGameSec - SaveData.VlsRechargeAccSec);
+            if (tier.VlsMaxStock <= 0 || tier.VlsRechargeGameSec <= 0) return 0;
+            if (VlsTubeReady >= tier.VlsMaxStock || VlsArmoryStock <= 0) return 0;
+            var remSec = Math.Max(0, tier.VlsRechargeGameSec - SaveData.VlsLoadAccSec);
             return Math.Max(1, (int)Math.Ceiling(remSec / 60.0));
         }
     }
@@ -83,7 +78,7 @@ internal sealed class CarrierController : MonoBehaviour
         {
             SaveKey = newKey;
             _fleetSpawned = true;
-            SyncVlsStockInit();
+            SaveData.Normalize();
             SyncFleet();
             SyncDurability();
             AircraftCarrierPlugin.Trace($"[AC] carrier activated key={SaveKey} logicId={LogicInstanceId} pos={p} vls={VlsStock}");
@@ -98,8 +93,10 @@ internal sealed class CarrierController : MonoBehaviour
             {
                 var target = store.GetOrNew(slot, newKey);
                 target.Level = oldData.Level;
-                target.VlsStock = oldData.VlsStock;
-                target.VlsRechargeAccSec = oldData.VlsRechargeAccSec;
+                target.VlsTubeReady = oldData.VlsTubeReady;
+                target.VlsLoadAccSec = oldData.VlsLoadAccSec;
+                for (var a = 0; a < CarrierRules.ArmorySlotCount; a++)
+                    target.Armory[a] = oldData.Armory[a];
                 for (var i = 0; i < CarrierRules.MaxDronePads; i++)
                     target.Drones[i] = oldData.Drones[i].Clone();
                 store.Remove(slot, SaveKey);
@@ -108,14 +105,6 @@ internal sealed class CarrierController : MonoBehaviour
             }
             SaveKey = newKey;
         }
-    }
-
-    private void SyncVlsStockInit()
-    {
-        var tier = CarrierRules.GetTier(SaveData.Level);
-        if (tier.VlsMaxStock <= 0) { SaveData.VlsStock = 0; SaveData.VlsRechargeAccSec = 0; return; }
-        if (SaveData.VlsStock < 0) SaveData.VlsStock = tier.VlsMaxStock;
-        else if (SaveData.VlsStock > tier.VlsMaxStock) SaveData.VlsStock = tier.VlsMaxStock;
     }
 
     internal bool TryUpgradeCarrier(out string message)
@@ -130,13 +119,11 @@ internal sealed class CarrierController : MonoBehaviour
             return false;
         }
         data.Level = next.Level;
-        data.VlsStock = next.VlsMaxStock;
-        data.VlsRechargeAccSec = 0;
         _lastFireGameSec = -999999;
         AircraftCarrierPlugin.SaveProgress();
         SyncFleet();
         SyncDurability();
-        message = $"航母升至 Lv{next.Level}！耐久上限 {next.MaxHp} · 已启用 {next.ActivePads} 架无人机 · 导弹弹仓 {next.VlsMaxStock} 枚";
+        message = $"航母升至 Lv{next.Level}！耐久上限 {next.MaxHp} · 已启用 {next.ActivePads} 架无人机";
         CarrierInventory.Pop(message);
         AircraftCarrierPlugin.Trace($"[AC] carrier {SaveKey} upgraded -> Lv{next.Level} hp={next.MaxHp}");
         return true;
@@ -159,7 +146,7 @@ internal sealed class CarrierController : MonoBehaviour
         }
         dData.SetLevel(ammo, next.Level);
         AircraftCarrierPlugin.SaveProgress();
-        _drones[padIndex]?.RefreshAmmoStats(refill: true);
+        _drones[padIndex]?.RefreshAmmoStats(refill: false);
         message = $"#{padIndex + 1} 号机 {CarrierRules.AmmoName(ammo)} 升至 Lv{next.Level}";
         CarrierInventory.Pop(message);
         AircraftCarrierPlugin.Trace($"[AC] drone {padIndex + 1} {ammo} -> Lv{next.Level}");
@@ -170,9 +157,14 @@ internal sealed class CarrierController : MonoBehaviour
     {
         var dData = SaveData.GetDrone(padIndex);
         if (dData.CurrentAmmo == ammo) return;
+        var oldAmmo = dData.CurrentAmmo;
+        var drone = _drones[padIndex];
+        var leftover = drone != null ? drone.UnloadAllAmmo() : dData.AmmoLeft;
+        if (leftover > 0) CarrierArmory.ReturnFromDrone(this, oldAmmo, leftover);
         dData.Ammo = (int)ammo;
+        dData.AmmoLeft = 0;
         AircraftCarrierPlugin.SaveProgress();
-        _drones[padIndex]?.RefreshAmmoStats(refill: true);
+        drone?.RefreshAmmoStats(refill: false);
         CarrierInventory.Pop($"#{padIndex + 1} 号机切换为 {CarrierRules.AmmoName(ammo)}");
     }
 
@@ -412,8 +404,7 @@ internal sealed class CarrierController : MonoBehaviour
     {
         if (AircraftCarrierPlugin.VlsEnabled != null && !AircraftCarrierPlugin.VlsEnabled.Value) return;
         var tier = CarrierRules.GetTier(SaveData.Level);
-        if (tier.VlsMaxStock <= 0) return;
-        SyncVlsStockInit();
+        if (tier.VlsSalvoCount <= 0 || tier.VlsMaxStock <= 0) return;
 
         var nowSec = ReadGameTotalSeconds(dt);
         if (_lastGameSec < 0) { _lastGameSec = nowSec; return; }
@@ -421,25 +412,29 @@ internal sealed class CarrierController : MonoBehaviour
         if (deltaGameSec > 0)
         {
             _lastGameSec = nowSec;
-            if (SaveData.VlsStock < tier.VlsMaxStock && tier.VlsRechargeGameSec > 0)
+            if (SaveData.VlsTubeReady < tier.VlsMaxStock && VlsArmoryStock > 0 && tier.VlsRechargeGameSec > 0)
             {
-                SaveData.VlsRechargeAccSec += deltaGameSec;
-                var gained = SaveData.VlsRechargeAccSec / tier.VlsRechargeGameSec;
-                if (gained > 0)
+                SaveData.VlsLoadAccSec += deltaGameSec;
+                while (SaveData.VlsLoadAccSec >= tier.VlsRechargeGameSec
+                       && SaveData.VlsTubeReady < tier.VlsMaxStock
+                       && VlsArmoryStock > 0)
                 {
-                    SaveData.VlsStock = Math.Min(tier.VlsMaxStock, SaveData.VlsStock + gained);
-                    SaveData.VlsRechargeAccSec = SaveData.VlsStock >= tier.VlsMaxStock
-                        ? 0
-                        : SaveData.VlsRechargeAccSec % tier.VlsRechargeGameSec;
-                    MarkSaveDirty();
+                    if (!CarrierArmory.TryLoadMissileToTube(this)) break;
+                    SaveData.VlsLoadAccSec -= tier.VlsRechargeGameSec;
                 }
+                if (SaveData.VlsTubeReady >= tier.VlsMaxStock || VlsArmoryStock <= 0)
+                    SaveData.VlsLoadAccSec = 0;
+                MarkSaveDirty();
             }
-            else SaveData.VlsRechargeAccSec = 0;
+            else if (SaveData.VlsLoadAccSec != 0)
+            {
+                SaveData.VlsLoadAccSec = 0;
+            }
         }
         else if (deltaGameSec < 0) _lastGameSec = nowSec;
 
         if (_vlsRealCd > 0f) _vlsRealCd = Mathf.Max(0f, _vlsRealCd - Time.unscaledDeltaTime);
-        if (SaveData.VlsStock <= 0 || _vlsRealCd > 0f) return;
+        if (VlsTubeReady <= 0 || _vlsRealCd > 0f) return;
         if (nowSec - _lastFireGameSec < tier.VlsFireIntervalGameSec) return;
 
         _scanCd -= dt;
@@ -449,10 +444,9 @@ internal sealed class CarrierController : MonoBehaviour
         var target = CarrierWorldCache.FindNearest(transform.position, tier.VlsRange, out var targetPos);
         if (target == null) return;
 
-        SaveData.VlsStock = Math.Max(0, SaveData.VlsStock - 1);
+        if (!CarrierArmory.TryConsumeMissile(this)) return;
         _lastFireGameSec = nowSec;
         _vlsRealCd = 12f;
-        MarkSaveDirty();
 
         var muzzlePos = _vlsMuzzles.Count > 0
             ? _vlsMuzzles[_vlsMuzzleIdx++ % _vlsMuzzles.Count].position
@@ -477,7 +471,7 @@ internal sealed class CarrierController : MonoBehaviour
         }
     }
 
-    private void MarkSaveDirty() { if (!_saveDirty) { _saveDirty = true; _saveFlushCd = 8f; } }
+    internal void MarkSaveDirty() { if (!_saveDirty) { _saveDirty = true; _saveFlushCd = 8f; } }
 
     public void OnDestroy()
     {

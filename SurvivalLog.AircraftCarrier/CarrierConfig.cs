@@ -65,7 +65,8 @@ internal static class CarrierConfig
             InjectItem(it);
             InjectRecipe(pl);
             UnlockDefenseLv4(dl);
-            AircraftCarrierPlugin.Trace("[AC] tables injected 99020 (9x3) + func 99021 + defenseLv4 unlocked");
+            CarrierAmmoConfig.EnsureInjected(it, pl, dl);
+            AircraftCarrierPlugin.Trace("[AC] tables injected 99020 (9x3) + func 99021 + ammo 99022..99024 + defenseLv4 unlocked");
         }
         catch (Exception e) { AircraftCarrierPlugin.Trace("[AC] Inject: " + e.Message); }
 
@@ -87,7 +88,8 @@ internal static class CarrierConfig
             var lv4 = dl.TryGetValue(DefenseLvKey, out var row) ? row : null;
             return td.ContainsKey(Id) && fu.ContainsKey(Id) && ff.ContainsKey(CommandFuncId)
                    && it.ContainsKey(Id) && pl.ContainsKey(Id)
-                   && lv4 != null && Contains(lv4.unlock_recipes, Id);
+                   && lv4 != null && Contains(lv4.unlock_recipes, Id)
+                   && CarrierAmmoConfig.SentinelsGreen(it, pl, dl);
         }
         catch { return false; }
     }
@@ -253,7 +255,7 @@ internal static class CarrierConfig
 
         private static void Postfix(int recipeId, ref bool __result)
         {
-            if (!__result || recipeId != Id) return;
+            if (!__result || (recipeId != Id && !CarrierAmmoConfig.IsAmmoRecipeId(recipeId))) return;
             if (AircraftCarrierPlugin.Enabled != null && !AircraftCarrierPlugin.Enabled.Value) return;
             __result = false;
         }

@@ -49,7 +49,7 @@ internal sealed class DroneUnit : MonoBehaviour
     private Quaternion _homeRot;
     private Zombie _target;
     private float _fireCd, _reloadTimer, _orbitAngle;
-    private int _reloadStartAmmo, _lastLitCells = -1, _lastColorTier = -1;
+    private int _reloadStartAmmo, _reloadTargetAmmo, _lastLitCells = -1, _lastColorTier = -1;
     private Vector4 _lastEmis;
     private bool _init;
 
@@ -66,6 +66,14 @@ internal sealed class DroneUnit : MonoBehaviour
         DroneState.Reloading => "补弹充能",
         _ => "待命"
     };
+
+    internal string GetDisplayState()
+    {
+        if (State == DroneState.Parked && AmmoLeft <= 0 && Owner != null && !Owner.IsUnlimitedAmmo
+            && CarrierArmory.GetStock(Owner, CurrentAmmo) <= 0)
+            return "弹药耗尽";
+        return StateText(State);
+    }
 
     internal void Init(CarrierController owner, int padIndex, Vector3 homePos, Quaternion homeRot)
     {
@@ -108,7 +116,10 @@ internal sealed class DroneUnit : MonoBehaviour
 
         BuildSelectionRing();
         BuildAmmoBar();
-        RefreshAmmoStats(refill: true);
+        MaxAmmo = CurrentSpec.MaxAmmo;
+        AmmoLeft = Owner.IsUnlimitedAmmo ? MaxAmmo : Mathf.Clamp(SaveData.AmmoLeft, 0, MaxAmmo);
+        _reloadTargetAmmo = AmmoLeft;
+        RefreshAmmoStats(refill: false);
         if (!ActiveUnits.Contains(this)) ActiveUnits.Add(this);
         _init = true;
     }
@@ -197,12 +208,27 @@ internal sealed class DroneUnit : MonoBehaviour
         }
     }
 
+    internal int UnloadAllAmmo()
+    {
+        var total = State == DroneState.Reloading ? Math.Max(AmmoLeft, _reloadTargetAmmo) : AmmoLeft;
+        AmmoLeft = 0;
+        _reloadStartAmmo = 0;
+        _reloadTargetAmmo = 0;
+        ReloadProgress = 1f;
+        if (State == DroneState.Reloading) State = DroneState.Parked;
+        SaveData.AmmoLeft = 0;
+        _lastLitCells = -1;
+        UpdateAmmoBar(force: true);
+        return Math.Max(0, total);
+    }
+
     internal void RefreshAmmoStats(bool refill)
     {
         var spec = CurrentSpec;
         MaxAmmo = spec.MaxAmmo;
-        if (refill) { AmmoLeft = MaxAmmo; ReloadProgress = 1f; }
+        if (refill || (Owner != null && Owner.IsUnlimitedAmmo)) { AmmoLeft = MaxAmmo; ReloadProgress = 1f; }
         else AmmoLeft = Mathf.Clamp(AmmoLeft, 0, MaxAmmo);
+        SaveData.AmmoLeft = AmmoLeft;
         _lastLitCells = -1;
         UpdateAmmoBar(force: true);
     }
@@ -248,12 +274,9 @@ internal sealed class DroneUnit : MonoBehaviour
                 transform.position = _homePos;
                 transform.rotation = _homeRot;
                 ReloadProgress = 1f;
-                if (AmmoLeft < MaxAmmo)
-                {
-                    StartGradualReload();
+                if (AmmoLeft < MaxAmmo && TryStartReloadFromArmory())
                     break;
-                }
-                if (CarrierWorldCache.FindNearest(_homePos, detRange, out _) != null && AmmoLeft > 0)
+                if (AmmoLeft > 0 && CarrierWorldCache.FindNearest(_homePos, detRange, out _) != null)
                     State = DroneState.Takeoff;
                 break;
             case DroneState.Takeoff:
@@ -274,21 +297,26 @@ internal sealed class DroneUnit : MonoBehaviour
                 transform.rotation = Quaternion.Slerp(transform.rotation, _homeRot, dt * 6f);
                 if (Vector3.Distance(transform.position, _homePos) < 0.05f)
                 {
-                    if (AmmoLeft < MaxAmmo) StartGradualReload();
-                    else State = DroneState.Parked;
+                    if (AmmoLeft < MaxAmmo && TryStartReloadFromArmory()) break;
+                    State = DroneState.Parked;
                 }
                 break;
             case DroneState.Reloading:
                 transform.position = _homePos;
                 transform.rotation = _homeRot;
-                var missing = Math.Max(1, MaxAmmo - _reloadStartAmmo);
-                var ratioMissing = (float)missing / Math.Max(1, MaxAmmo);
-                var reloadDur = Mathf.Max(1.2f, CurrentSpec.ReloadSeconds * Mathf.Clamp(ratioMissing, 0.25f, 1f));
+                var gained = Math.Max(1, _reloadTargetAmmo - _reloadStartAmmo);
+                var ratioGain = (float)gained / Math.Max(1, MaxAmmo);
+                var reloadDur = Mathf.Max(1.0f, CurrentSpec.ReloadSeconds * Mathf.Clamp(ratioGain, 0.20f, 1f));
                 _reloadTimer += dt;
                 ReloadProgress = Mathf.Clamp01(_reloadTimer / reloadDur);
-                // 缓慢逐步恢复弹药（一格一格充能，绝不瞬间跳满）
-                AmmoLeft = Mathf.Clamp(_reloadStartAmmo + Mathf.FloorToInt(ReloadProgress * missing), 0, MaxAmmo);
-                if (ReloadProgress >= 1f) { AmmoLeft = MaxAmmo; ReloadProgress = 1f; State = DroneState.Parked; }
+                AmmoLeft = Mathf.Clamp(_reloadStartAmmo + Mathf.FloorToInt(ReloadProgress * gained), 0, _reloadTargetAmmo);
+                if (ReloadProgress >= 1f)
+                {
+                    AmmoLeft = _reloadTargetAmmo;
+                    SaveData.AmmoLeft = AmmoLeft;
+                    ReloadProgress = 1f;
+                    State = DroneState.Parked;
+                }
                 break;
         }
 
@@ -303,12 +331,23 @@ internal sealed class DroneUnit : MonoBehaviour
         if (cam != null) _barRoot.rotation = cam.transform.rotation;
     }
 
-    private void StartGradualReload()
+    private bool TryStartReloadFromArmory()
     {
+        var need = MaxAmmo - AmmoLeft;
+        if (need <= 0) return false;
+        int take;
+        if (Owner != null && Owner.IsUnlimitedAmmo) take = need;
+        else take = CarrierArmory.TakeForDrone(Owner, CurrentAmmo, need);
+        if (take <= 0) return false;
         State = DroneState.Reloading;
         _reloadStartAmmo = AmmoLeft;
+        _reloadTargetAmmo = Mathf.Clamp(AmmoLeft + take, 0, MaxAmmo);
+        // 已从弹药库实扣，立即写入目标余弹防止中途退档吞弹
+        SaveData.AmmoLeft = _reloadTargetAmmo;
+        Owner?.MarkSaveDirty();
         _reloadTimer = 0f;
         ReloadProgress = 0f;
+        return true;
     }
 
     private void UpdateAmmoBar(bool force)
@@ -317,8 +356,8 @@ internal sealed class DroneUnit : MonoBehaviour
         var frac = MaxAmmo > 0 ? Mathf.Clamp01((float)AmmoLeft / MaxAmmo) : 0f;
         if (State == DroneState.Reloading && MaxAmmo > 0)
         {
-            var missing = Math.Max(1, MaxAmmo - _reloadStartAmmo);
-            frac = Mathf.Clamp01((_reloadStartAmmo + ReloadProgress * missing) / MaxAmmo);
+            var gained = Math.Max(1, _reloadTargetAmmo - _reloadStartAmmo);
+            frac = Mathf.Clamp01((_reloadStartAmmo + ReloadProgress * gained) / MaxAmmo);
         }
 
         var lit = Mathf.Clamp(Mathf.CeilToInt(frac * BarSegments - 0.001f), 0, BarSegments);
@@ -415,8 +454,12 @@ internal sealed class DroneUnit : MonoBehaviour
         }
 
         _fireCd = spec.FireInterval;
-        if (AircraftCarrierPlugin.AmmoConsumeEnabled == null || AircraftCarrierPlugin.AmmoConsumeEnabled.Value)
+        if (Owner == null || !Owner.IsUnlimitedAmmo)
+        {
             AmmoLeft = Mathf.Max(0, AmmoLeft - 1);
+            SaveData.AmmoLeft = AmmoLeft;
+            Owner?.MarkSaveDirty();
+        }
     }
 
     private void UpdateLed()
