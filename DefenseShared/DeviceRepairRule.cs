@@ -71,7 +71,7 @@ internal static class DeviceRepairRule
             foreach (var d in ModDevices.All)
             {
                 if (per.ContainsKey(d.Id) || refChain <= 0f) continue;
-                var perUnit = d.Id == 99020 ? refChain * 10f : refChain;
+                var perUnit = d.Id == 99020 ? 100f : refChain;
                 adds.Add(d.Id + ":" + Fmt(perUnit));
             }
             if (adds.Count == 0) return;   // 已覆盖（不置 done：每 2 秒复核，官方重建配置表后自动重放）

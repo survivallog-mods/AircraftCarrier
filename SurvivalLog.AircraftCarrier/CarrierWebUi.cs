@@ -12,19 +12,22 @@ using UnityEngine;
 
 namespace SurvivalLog.AircraftCarrier;
 
-/// <summary>Vuplex WebView 指挥台桥接：静默预注入 + 零反射 StringBuilder JSON + 紧凑型浮窗与面板（零首次卡顿）。</summary>
+/// <summary>Vuplex WebView 指挥台桥接：三标签总控台（编队/补给维修/五大科技）+ 零反射 StringBuilder JSON。</summary>
 internal static class CarrierWebUi
 {
     private const string MsgPrefix = "__ACUI__:";
     private const string JsResource = "SurvivalLog.AircraftCarrier.carrier_panel.js";
+    private const float PopMinX = 7f, PopMaxX = 93f, PopMinY = 14f, PopMaxY = 86f;
 
     private static readonly ConcurrentQueue<string> CmdQueue = new();
-    private static readonly StringBuilder Sb = new(2048);
+    private static readonly StringBuilder Sb = new(4096);
     private static string _panelJs, _lastModalJson, _lastPopState;
     private static CarrierController _activeCarrier, _popoverCarrier;
     private static DroneUnit _popoverDrone;
     private static int _selectedPad = -1;
-    private static bool _open, _popoverOpen;
+    private static bool _open, _popoverOpen, _hasPopoverOpenCam;
+    private static Vector3 _popoverOpenCamPos;
+    private static Quaternion _popoverOpenCamRot;
     private static float _pushAcc, _popAcc, _preInjectAcc, _lastPopX = -999f, _lastPopY = -999f;
     private static IntPtr _lastWebPtr;
     private static volatile bool _injected;
@@ -56,6 +59,18 @@ internal static class CarrierWebUi
         PushNow(force: true);
     }
 
+    private static void CapturePopoverOpenCamera()
+    {
+        var cam = Camera.main;
+        if (cam != null)
+        {
+            _popoverOpenCamPos = cam.transform.position;
+            _popoverOpenCamRot = cam.transform.rotation;
+            _hasPopoverOpenCam = true;
+        }
+        else _hasPopoverOpenCam = false;
+    }
+
     internal static void ShowDroneMenu(DroneUnit drone)
     {
         if (drone == null || drone.Owner == null) return;
@@ -63,6 +78,7 @@ internal static class CarrierWebUi
         _popoverCarrier = null;
         _activeCarrier = drone.Owner;
         _popoverOpen = true;
+        CapturePopoverOpenCamera();
         _lastPopX = -999f;
         _lastPopState = null;
         _popAcc = 99f;
@@ -76,6 +92,7 @@ internal static class CarrierWebUi
         _popoverCarrier = carrier;
         _activeCarrier = carrier;
         _popoverOpen = true;
+        CapturePopoverOpenCamera();
         _lastPopX = -999f;
         _lastPopState = null;
         _popAcc = 99f;
@@ -91,16 +108,18 @@ internal static class CarrierWebUi
             ? _popoverDrone.transform.position + Vector3.up * 0.40f
             : (_popoverCarrier != null ? _popoverCarrier.transform.position + Vector3.up * 1.25f : Vector3.zero);
         var sp = cam.WorldToScreenPoint(anchor);
-        if (sp.z < 0f) return false;
+        if (sp.z <= 0f) return false;
+        var scale = Mathf.Max(1f, Screen.height / 1080f);
         var dx = Mathf.Abs(mousePos.x - sp.x);
         var dy = mousePos.y - sp.y;
-        return dx <= 86f && dy >= -8f && dy <= 82f;
+        return dx <= 96f * scale && dy >= -12f * scale && dy <= 96f * scale;
     }
 
     internal static void HidePopover()
     {
         if (!_popoverOpen && _popoverDrone == null && _popoverCarrier == null) return;
         _popoverOpen = false;
+        _hasPopoverOpenCam = false;
         _popoverDrone = null;
         _popoverCarrier = null;
         _lastPopX = -999f;
@@ -118,7 +137,6 @@ internal static class CarrierWebUi
 
     internal static void Tick()
     {
-        // 静默预注入 JS，消除首次点击总控台时的卡顿
         if (!_injected)
         {
             _preInjectAcc += Time.unscaledDeltaTime;
@@ -142,9 +160,10 @@ internal static class CarrierWebUi
         }
         else if (_popoverOpen)
         {
-            if (_popoverDrone == null && _popoverCarrier == null) { CarrierSelectionHook.ClearAllSelection(); return; }
+            if (ShouldAutoDismissPopover(Camera.main, out _, out _, out _)) { CarrierSelectionHook.ClearAllSelection(); return; }
+            var interval = _popoverDrone != null ? 0.06f : 0.14f;
             _popAcc += Time.unscaledDeltaTime;
-            if (_popAcc >= 0.14f) { _popAcc = 0f; PushPopoverNow(force: false); }
+            if (_popAcc >= interval) { _popAcc = 0f; PushPopoverNow(force: false); }
         }
     }
 
@@ -182,6 +201,13 @@ internal static class CarrierWebUi
                 case "upgrade_carrier":
                     if (_activeCarrier != null) { _activeCarrier.TryUpgradeCarrier(out _); PushNow(force: true); }
                     break;
+                case "upgrade_tech":
+                    if (_activeCarrier != null && root.TryGetProperty("tech", out var tProp))
+                    {
+                        _activeCarrier.TryUpgradeTech((CarrierTechType)Mathf.Clamp(tProp.GetInt32(), 0, CarrierRules.TechTypeCount - 1), out _);
+                        PushNow(force: true);
+                    }
+                    break;
                 case "switch_ammo":
                     if (_activeCarrier != null && _selectedPad >= 0 && root.TryGetProperty("ammo", out var aProp))
                     {
@@ -211,9 +237,48 @@ internal static class CarrierWebUi
                 case "deposit_all_ammo":
                     if (_activeCarrier != null) { CarrierArmory.TryDepositAll(_activeCarrier, out _); PushNow(force: true); }
                     break;
+                case "deposit_repair":
+                    if (_activeCarrier != null)
+                    {
+                        var packs = root.TryGetProperty("packs", out var rpProp) ? rpProp.GetInt32() : 1;
+                        CarrierRepairBay.TryDeposit(_activeCarrier, packs, out _);
+                        PushNow(force: true);
+                    }
+                    break;
+                case "withdraw_repair":
+                    if (_activeCarrier != null)
+                    {
+                        var packs = root.TryGetProperty("packs", out var rwpProp) ? rwpProp.GetInt32() : 1;
+                        CarrierRepairBay.TryWithdraw(_activeCarrier, packs, out _);
+                        PushNow(force: true);
+                    }
+                    break;
+                case "toggle_auto_repair":
+                    if (_activeCarrier != null) { _activeCarrier.ToggleAutoRepair(out _); PushNow(force: true); }
+                    break;
             }
         }
         catch (Exception e) { AircraftCarrierPlugin.Trace("[AC] WebUI cmd: " + e.Message); }
+    }
+
+    private static bool ShouldAutoDismissPopover(Camera cam, out Vector3 sp, out float xPct, out float yPct)
+    {
+        sp = Vector3.zero;
+        xPct = 0f;
+        yPct = 0f;
+        if (cam == null || (_popoverDrone == null && _popoverCarrier == null)) return true;
+        if (_hasPopoverOpenCam
+            && ((cam.transform.position - _popoverOpenCamPos).sqrMagnitude > 0.64f
+                || Quaternion.Angle(cam.transform.rotation, _popoverOpenCamRot) > 4f))
+            return true;
+        var anchor = _popoverDrone != null
+            ? _popoverDrone.transform.position + Vector3.up * 0.40f
+            : _popoverCarrier.transform.position + Vector3.up * 1.25f;
+        sp = cam.WorldToScreenPoint(anchor);
+        if (sp.z <= 0f) return true;
+        xPct = (sp.x / Mathf.Max(1f, Screen.width)) * 100f;
+        yPct = (1f - sp.y / Mathf.Max(1f, Screen.height)) * 100f;
+        return xPct < PopMinX || xPct > PopMaxX || yPct < PopMinY || yPct > PopMaxY;
     }
 
     private static void PushPopoverNow(bool force)
@@ -222,15 +287,12 @@ internal static class CarrierWebUi
         var cam = Camera.main;
         var web = GetWebView();
         if (cam == null || web == null) return;
+        if (ShouldAutoDismissPopover(cam, out _, out var xPct, out var yPct))
+        {
+            CarrierSelectionHook.ClearAllSelection();
+            return;
+        }
         EnsureInjected(web);
-
-        var anchor = _popoverDrone != null
-            ? _popoverDrone.transform.position + Vector3.up * 0.40f
-            : (_popoverCarrier != null ? _popoverCarrier.transform.position + Vector3.up * 1.25f : Vector3.zero);
-        var sp = cam.WorldToScreenPoint(anchor);
-        if (sp.z < 0f) { CarrierSelectionHook.ClearAllSelection(); return; }
-        var xPct = (sp.x / Mathf.Max(1f, Screen.width)) * 100f;
-        var yPct = (1f - sp.y / Mathf.Max(1f, Screen.height)) * 100f;
 
         string stateKey;
         Sb.Clear();
@@ -249,10 +311,18 @@ internal static class CarrierWebUi
         else if (_popoverCarrier != null)
         {
             var tier = CarrierRules.GetTier(_popoverCarrier.SaveData.Level);
-            stateKey = $"C|{tier.Level}|{tier.ActivePads}";
+            var modeTag = _popoverCarrier.PowerMode switch
+            {
+                CarrierPowerMode.Combat => "战时",
+                CarrierPowerMode.Support => "补给",
+                _ => "待机"
+            };
+            var st = _popoverCarrier.IsPowered ? $"{modeTag} ⚡{_popoverCarrier.CurrentPowerCost}" : "停电待机";
+            stateKey = $"C|{tier.Level}|{tier.ActivePads}|{_popoverCarrier.IsPowered}|{_popoverCarrier.PowerMode}|{_popoverCarrier.CurrentPowerCost}";
             Sb.Append("{\"open\":true,\"kind\":\"carrier\",\"x\":").Append(F(xPct)).Append(",\"y\":").Append(F(yPct))
               .Append(",\"level\":").Append(tier.Level).Append(",\"activePads\":").Append(tier.ActivePads)
-              .Append(",\"state\":\"").Append(tier.ActivePads).Append("/8 架\"}");
+              .Append(",\"powered\":").Append(B(_popoverCarrier.IsPowered))
+              .Append(",\"state\":\"").Append(Esc(st)).Append("\"}");
         }
         else return;
 
@@ -273,7 +343,7 @@ internal static class CarrierWebUi
         if (web == null) return;
         var sw = force ? System.Diagnostics.Stopwatch.StartNew() : null;
         EnsureInjected(web);
-        var json = BuildSnapshotJson();
+        var json = CarrierWebUiSnapshot.BuildModalJson(Sb, _activeCarrier, _selectedPad);
         if (!force && json == _lastModalJson) return;
         _lastModalJson = json;
         try { web.ExecuteJavaScript("if(window.__AcRender)window.__AcRender(" + json + ");"); }
@@ -322,129 +392,9 @@ internal static class CarrierWebUi
         catch { return null; }
     }
 
-    /// <summary>零反射 StringBuilder JSON 拼装（< 0.1ms，杜绝首次打开 System.Text.Json 反射 JIT 卡顿）。</summary>
-    private static string BuildSnapshotJson()
-    {
-        var data = _activeCarrier.SaveData;
-        var tier = CarrierRules.GetTier(data.Level);
-        var nextTier = CarrierRules.GetNextTier(data.Level);
-        var canUpCarrier = nextTier != null && CarrierInventory.CanAfford(nextTier.UpgradeCost);
-        _activeCarrier.GetLiveDurability(out var curHp, out var maxHp);
-
-        Sb.Clear();
-        Sb.Append("{\"open\":true,\"view\":\"").Append(_selectedPad >= 0 ? "drone" : "carrier")
-          .Append("\",\"level\":").Append(tier.Level)
-          .Append(",\"maxLevel\":").Append(CarrierRules.MaxCarrierLevel)
-          .Append(",\"curHp\":").Append(curHp)
-          .Append(",\"maxHp\":").Append(maxHp)
-          .Append(",\"activePads\":").Append(tier.ActivePads)
-          .Append(",\"vlsTube\":").Append(_activeCarrier.VlsTubeReady)
-          .Append(",\"vlsTubeMax\":").Append(tier.VlsMaxStock)
-          .Append(",\"vlsLoadMin\":").Append(_activeCarrier.VlsNextLoadMinutes)
-          .Append(",\"vlsStock\":").Append(_activeCarrier.VlsArmoryStock)
-          .Append(",\"vlsMaxStock\":").Append(CarrierRules.GetArmorySpec(ArmorySlot.Missile).Capacity)
-          .Append(",\"vlsUnlocked\":").Append(B(tier.VlsSalvoCount > 0))
-          .Append(",\"vlsDmg\":").Append(tier.VlsDamage)
-          .Append(",\"vlsRange\":").Append(F(tier.VlsRange))
-          .Append(",\"maxed\":").Append(B(nextTier == null))
-          .Append(",\"canUpgrade\":").Append(B(canUpCarrier))
-          .Append(",\"costs\":");
-        AppendCosts(Sb, nextTier?.UpgradeCost);
-        Sb.Append(",\"armory\":");
-        CarrierArmory.AppendSnapshotJson(Sb, _activeCarrier);
-
-        Sb.Append(",\"pads\":[");
-        for (var i = 0; i < CarrierRules.MaxDronePads; i++)
-        {
-            if (i > 0) Sb.Append(',');
-            var d = _activeCarrier.GetDrone(i);
-            var dd = data.GetDrone(i);
-            var ammo = dd.CurrentAmmo;
-            var lv = dd.GetLevel(ammo);
-            var st = d != null ? d.GetDisplayState() : "甲板待命";
-            var maxA = d != null ? d.MaxAmmo : CarrierRules.GetAmmoSpec(ammo, lv).MaxAmmo;
-            Sb.Append("{\"idx\":").Append(i)
-              .Append(",\"unlocked\":").Append(B(i < tier.ActivePads))
-              .Append(",\"reqLv\":").Append(i < 6 ? 2 : 3)
-              .Append(",\"state\":\"").Append(Esc(st))
-              .Append("\",\"ammoName\":\"").Append(Esc(CarrierRules.AmmoName(ammo)))
-              .Append("\",\"ammoLv\":").Append(lv)
-              .Append(",\"ammoLeft\":").Append(d != null ? d.AmmoLeft : 0)
-              .Append(",\"maxAmmo\":").Append(maxA).Append('}');
-        }
-        Sb.Append("],\"drone\":");
-
-        if (_selectedPad >= 0)
-        {
-            var dd = data.GetDrone(_selectedPad);
-            var d = _activeCarrier.GetDrone(_selectedPad);
-            var ammo = dd.CurrentAmmo;
-            var lv = dd.GetLevel(ammo);
-            var spec = CarrierRules.GetAmmoSpec(ammo, lv);
-            var next = CarrierRules.GetNextAmmoSpec(ammo, lv);
-            var canUp = next != null && CarrierInventory.CanAfford(next.UpgradeCost);
-            var armSpec = CarrierRules.GetArmorySpec(CarrierRules.ToArmorySlot(ammo));
-            Sb.Append("{\"pad\":").Append(_selectedPad)
-              .Append(",\"state\":\"").Append(Esc(d != null ? d.GetDisplayState() : "甲板待命"))
-              .Append("\",\"ammo\":").Append((int)ammo)
-              .Append(",\"ammoLv\":").Append(lv)
-              .Append(",\"ammoLeft\":").Append(d != null ? d.AmmoLeft : dd.AmmoLeft)
-              .Append(",\"maxAmmo\":").Append(spec.MaxAmmo)
-              .Append(",\"armoryStock\":").Append(CarrierArmory.GetStock(_activeCarrier, ammo))
-              .Append(",\"armoryUnit\":\"").Append(Esc(armSpec.Unit))
-              .Append("\",\"dmg\":").Append(spec.Damage)
-              .Append(",\"burnDps\":").Append(F(spec.BurnDps))
-              .Append(",\"radius\":").Append(F(spec.Radius))
-              .Append(",\"interval\":").Append(F(spec.FireInterval))
-              .Append(",\"reload\":").Append(F(spec.ReloadSeconds))
-              .Append(",\"maxed\":").Append(B(next == null))
-              .Append(",\"canUpgrade\":").Append(B(canUp))
-              .Append(",\"nextDmg\":").Append(next?.Damage ?? spec.Damage)
-              .Append(",\"nextBurnDps\":").Append(F(next?.BurnDps ?? spec.BurnDps))
-              .Append(",\"nextRadius\":").Append(F(next?.Radius ?? spec.Radius))
-              .Append(",\"nextInterval\":").Append(F(next?.FireInterval ?? spec.FireInterval))
-              .Append(",\"nextMaxAmmo\":").Append(next?.MaxAmmo ?? spec.MaxAmmo)
-              .Append(",\"nextReload\":").Append(F(next?.ReloadSeconds ?? spec.ReloadSeconds))
-              .Append(",\"costs\":");
-            AppendCosts(Sb, next?.UpgradeCost);
-            Sb.Append(",\"branches\":[");
-            for (var b = 0; b < 3; b++)
-            {
-                if (b > 0) Sb.Append(',');
-                var bt = (AmmoType)b;
-                Sb.Append("{\"type\":").Append(b).Append(",\"name\":\"").Append(Esc(CarrierRules.AmmoName(bt)))
-                  .Append("\",\"lv\":").Append(dd.GetLevel(bt)).Append('}');
-            }
-            Sb.Append("]}");
-        }
-        else Sb.Append("null");
-
-        Sb.Append('}');
-        return Sb.ToString();
-    }
-
-    private static void AppendCosts(StringBuilder sb, CostItem[] cost)
-    {
-        sb.Append('[');
-        if (cost != null)
-        {
-            var first = true;
-            foreach (var kv in CarrierRules.ToCostDict(cost))
-            {
-                if (!first) sb.Append(',');
-                first = false;
-                sb.Append("{\"id\":").Append(kv.Key)
-                  .Append(",\"name\":\"").Append(Esc(CarrierInventory.GetName(kv.Key)))
-                  .Append("\",\"have\":").Append(CarrierInventory.GetCount(kv.Key))
-                  .Append(",\"need\":").Append(kv.Value).Append('}');
-            }
-        }
-        sb.Append(']');
-    }
-
-    private static string F(float v) => v.ToString("0.###", CultureInfo.InvariantCulture);
-    private static string B(bool v) => v ? "true" : "false";
-    private static string Esc(string s) => string.IsNullOrEmpty(s) ? "" : s.Replace("\\", "\\\\").Replace("\"", "\\\"");
+    private static string F(float v) => CarrierWebUiSnapshot.F(v);
+    private static string B(bool v) => CarrierWebUiSnapshot.B(v);
+    private static string Esc(string s) => CarrierWebUiSnapshot.Esc(s);
 
     [HarmonyPatch]
     private static class WebMessageBridgePatch

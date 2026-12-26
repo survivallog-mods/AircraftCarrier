@@ -3,7 +3,7 @@ using System.Text;
 
 namespace SurvivalLog.AircraftCarrier;
 
-/// <summary>航母弹药库业务封装：背包/仓库整盒存取、无人机/VLS 实弹扣减、换弹退库与零反射 UI 快照。</summary>
+/// <summary>航母弹药库业务封装：动态扩容上限、整盒存取、无人机/VLS 实弹扣减、换弹退库与零反射 UI 快照。</summary>
 internal static class CarrierArmory
 {
     internal static int GetStock(CarrierController c, ArmorySlot slot) =>
@@ -12,14 +12,18 @@ internal static class CarrierArmory
     internal static int GetStock(CarrierController c, AmmoType ammo) =>
         GetStock(c, CarrierRules.ToArmorySlot(ammo));
 
+    internal static int GetCapacity(CarrierController c, ArmorySlot slot) =>
+        CarrierRules.ComputeArmoryCapacity(slot, c != null ? c.SaveData.GetTech(CarrierTechType.Storage) : 0);
+
     internal static bool TryDeposit(CarrierController c, ArmorySlot slot, int reqPacks, out string message)
     {
         message = "";
         if (c == null) return false;
         var spec = CarrierRules.GetArmorySpec(slot);
+        var cap = GetCapacity(c, slot);
         var cur = c.SaveData.GetArmory(slot);
         var bagHave = CarrierInventory.GetCount(spec.ItemId);
-        var packs = CarrierRules.ComputeDepositPacks(cur, spec.Capacity, spec.PerPack, bagHave, reqPacks);
+        var packs = CarrierRules.ComputeDepositPacks(cur, cap, spec.PerPack, bagHave, reqPacks);
         if (packs <= 0)
         {
             message = bagHave <= 0
@@ -39,7 +43,7 @@ internal static class CarrierArmory
         AircraftCarrierPlugin.SaveProgress();
         message = $"已存入 {spec.Name} {packs} {spec.PackUnit}（+{added} {spec.Unit}）";
         CarrierInventory.Pop(message);
-        AircraftCarrierPlugin.Trace($"[AC] armory deposit {slot} +{added} -> {c.SaveData.GetArmory(slot)}/{spec.Capacity}");
+        AircraftCarrierPlugin.Trace($"[AC] armory deposit {slot} +{added} -> {c.SaveData.GetArmory(slot)}/{cap}");
         return true;
     }
 
@@ -67,7 +71,7 @@ internal static class CarrierArmory
         AircraftCarrierPlugin.SaveProgress();
         message = $"已取出 {spec.Name} {packs} {spec.PackUnit}（-{removed} {spec.Unit}）";
         CarrierInventory.Pop(message);
-        AircraftCarrierPlugin.Trace($"[AC] armory withdraw {slot} -{removed} -> {c.SaveData.GetArmory(slot)}/{spec.Capacity}");
+        AircraftCarrierPlugin.Trace($"[AC] armory withdraw {slot} -{removed} -> {c.SaveData.GetArmory(slot)}/{GetCapacity(c, slot)}");
         return true;
     }
 
@@ -81,9 +85,10 @@ internal static class CarrierArmory
         {
             var slot = (ArmorySlot)i;
             var spec = CarrierRules.GetArmorySpec(slot);
+            var cap = GetCapacity(c, slot);
             var cur = c.SaveData.GetArmory(slot);
             var bagHave = CarrierInventory.GetCount(spec.ItemId);
-            var packs = CarrierRules.ComputeDepositPacks(cur, spec.Capacity, spec.PerPack, bagHave, 0);
+            var packs = CarrierRules.ComputeDepositPacks(cur, cap, spec.PerPack, bagHave, 0);
             if (packs <= 0) continue;
             if (!CarrierInventory.TryConsume(new[] { new CostItem(spec.ItemId, packs) })) continue;
             c.SaveData.SetArmory(slot, cur + packs * spec.PerPack);
@@ -128,8 +133,8 @@ internal static class CarrierArmory
     internal static bool TryLoadMissileToTube(CarrierController c)
     {
         if (c == null) return false;
-        var tier = CarrierRules.GetTier(c.SaveData.Level);
-        if (tier.VlsMaxStock <= 0 || c.SaveData.VlsTubeReady >= tier.VlsMaxStock) return false;
+        var maxTubes = c.EffectiveVlsMaxStock;
+        if (maxTubes <= 0 || c.SaveData.VlsTubeReady >= maxTubes) return false;
         var cur = c.SaveData.GetArmory(ArmorySlot.Missile);
         if (cur <= 0) return false;
         c.SaveData.SetArmory(ArmorySlot.Missile, cur - 1);
@@ -155,9 +160,10 @@ internal static class CarrierArmory
             if (i > 0) sb.Append(',');
             var slot = (ArmorySlot)i;
             var spec = CarrierRules.GetArmorySpec(slot);
+            var cap = GetCapacity(c, slot);
             var stock = c.SaveData.GetArmory(slot);
             var bagHave = CarrierInventory.GetCount(spec.ItemId);
-            var canDep = CarrierRules.ComputeDepositPacks(stock, spec.Capacity, spec.PerPack, bagHave, 1) > 0;
+            var canDep = CarrierRules.ComputeDepositPacks(stock, cap, spec.PerPack, bagHave, 1) > 0;
             var canWith = CarrierRules.ComputeWithdrawPacks(stock, spec.PerPack, 1) > 0;
             if (canDep) anyCanDeposit = true;
             sb.Append("{\"slot\":").Append(i)
@@ -165,7 +171,7 @@ internal static class CarrierArmory
               .Append(",\"name\":\"").Append(Esc(spec.Name))
               .Append("\",\"icon\":\"").Append(Esc(spec.WebIcon))
               .Append("\",\"stock\":").Append(stock)
-              .Append(",\"cap\":").Append(spec.Capacity)
+              .Append(",\"cap\":").Append(cap)
               .Append(",\"perPack\":").Append(spec.PerPack)
               .Append(",\"unit\":\"").Append(Esc(spec.Unit))
               .Append("\",\"packUnit\":\"").Append(Esc(spec.PackUnit))

@@ -99,6 +99,7 @@ internal static class VlsMissileFx
             };
 
             SpawnTacticalReticle(m, reticlePos);
+            CarrierAudio.PlayVlsLaunch(muzzlePos);
             DroneWeaponFx.SpawnMuzzleFlash(muzzlePos + Vector3.up * 0.08f, Vector3.up, new Color(1f, 0.80f, 0.36f, 0.95f), 0.72f);
             DroneWeaponFx.SpawnLaunchSmoke(muzzlePos);
 
@@ -254,6 +255,7 @@ internal static class VlsMissileFx
         {
             CleanupMissile(m);
             var hits = CarrierCombatHelper.DamageArea(m.LastTargetPos, m.Radius, m.Damage, 0.60f);
+            CarrierAudio.PlayVlsBoom(m.LastTargetPos);
             DroneWeaponFx.SpawnExplosion(m.LastTargetPos, m.Radius, large: true);
             AircraftCarrierPlugin.Trace($"[AC] VLS detonate hits={hits} dmg={m.Damage}");
         }

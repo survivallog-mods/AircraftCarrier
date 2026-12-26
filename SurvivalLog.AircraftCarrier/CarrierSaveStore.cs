@@ -68,6 +68,10 @@ internal sealed class CarrierSaveData
     [JsonPropertyName("vlsTube")] public int VlsTubeReady;
     [JsonPropertyName("vlsLoadAccSec")] public int VlsLoadAccSec;
     [JsonPropertyName("armory")] public int[] Armory = new int[CarrierRules.ArmorySlotCount];
+    [JsonPropertyName("techs")] public int[] Techs = new int[CarrierRules.TechTypeCount];
+    [JsonPropertyName("repairParts")] public int RepairParts;
+    [JsonPropertyName("autoRepairOn")] public bool AutoRepairEnabled = true;
+    [JsonPropertyName("repairPartFrac")] public float RepairPartFrac;
     [JsonPropertyName("drones")] public DroneSaveData[] Drones = CreateDefaultDrones();
 
     internal static DroneSaveData[] CreateDefaultDrones()
@@ -80,6 +84,17 @@ internal sealed class CarrierSaveData
     internal void Normalize()
     {
         Level = CarrierRules.ClampCarrierLevel(Level);
+        if (Techs == null || Techs.Length != CarrierRules.TechTypeCount)
+        {
+            var next = new int[CarrierRules.TechTypeCount];
+            if (Techs != null)
+                for (var i = 0; i < Math.Min(Techs.Length, next.Length); i++)
+                    next[i] = Techs[i];
+            Techs = next;
+        }
+        for (var i = 0; i < Techs.Length; i++)
+            Techs[i] = CarrierRules.ClampTechLevel(Techs[i]);
+
         if (Armory == null || Armory.Length != CarrierRules.ArmorySlotCount)
         {
             var next = new int[CarrierRules.ArmorySlotCount];
@@ -88,19 +103,22 @@ internal sealed class CarrierSaveData
                     next[i] = Armory[i];
             Armory = next;
         }
-        // 老档平滑迁移：保留玩家已有 VlsStock，不再凭空回弹或送满弹
+        // 老档平滑迁移：保留已有 VlsStock，同时不吞掉老档超过 Lv0 上限的历史存弹
         if (VlsStock > 0 && Armory[(int)ArmorySlot.Missile] == 0)
             Armory[(int)ArmorySlot.Missile] = VlsStock;
         VlsStock = 0;
         VlsRechargeAccSec = 0;
         for (var i = 0; i < Armory.Length; i++)
-        {
-            var cap = CarrierRules.GetArmorySpec((ArmorySlot)i).Capacity;
-            Armory[i] = Math.Clamp(Armory[i], 0, cap);
-        }
-        var tubeCap = Math.Max(0, CarrierRules.GetTier(Level).VlsMaxStock);
+            if (Armory[i] < 0) Armory[i] = 0;
+
+        if (RepairParts < 0) RepairParts = 0;
+        if (float.IsNaN(RepairPartFrac) || float.IsInfinity(RepairPartFrac)) RepairPartFrac = 0f;
+        RepairPartFrac = Math.Clamp(RepairPartFrac, 0f, 0.9999f);
+
+        var tubeCap = Math.Max(0, CarrierRules.ComputeVlsMaxStock(Level, Techs[(int)CarrierTechType.Firepower]));
         VlsTubeReady = Math.Clamp(VlsTubeReady, 0, tubeCap);
         if (VlsLoadAccSec < 0) VlsLoadAccSec = 0;
+
         if (Drones == null || Drones.Length != CarrierRules.MaxDronePads)
         {
             var next = CreateDefaultDrones();
@@ -125,8 +143,19 @@ internal sealed class CarrierSaveData
     internal void SetArmory(ArmorySlot slot, int value)
     {
         Normalize();
-        var cap = CarrierRules.GetArmorySpec(slot).Capacity;
-        Armory[(int)slot] = Math.Clamp(value, 0, cap);
+        Armory[(int)slot] = Math.Max(0, value);
+    }
+
+    internal int GetTech(CarrierTechType tech)
+    {
+        Normalize();
+        return Techs[Math.Clamp((int)tech, 0, CarrierRules.TechTypeCount - 1)];
+    }
+
+    internal void SetTech(CarrierTechType tech, int lv)
+    {
+        Normalize();
+        Techs[Math.Clamp((int)tech, 0, CarrierRules.TechTypeCount - 1)] = CarrierRules.ClampTechLevel(lv);
     }
 
     internal DroneSaveData GetDrone(int padIndex)
@@ -140,6 +169,7 @@ internal sealed class CarrierSaveData
     {
         Normalize();
         var s = Level * 100;
+        for (var i = 0; i < Techs.Length; i++) s += Techs[i] * 25;
         for (var i = 0; i < Drones.Length; i++) s += Drones[i].PowerScore();
         return s;
     }
@@ -155,6 +185,10 @@ internal sealed class CarrierSaveData
             VlsTubeReady = VlsTubeReady,
             VlsLoadAccSec = VlsLoadAccSec,
             Armory = (int[])Armory.Clone(),
+            Techs = (int[])Techs.Clone(),
+            RepairParts = RepairParts,
+            AutoRepairEnabled = AutoRepairEnabled,
+            RepairPartFrac = RepairPartFrac,
             Drones = new DroneSaveData[Drones.Length]
         };
         for (var i = 0; i < Drones.Length; i++) copy.Drones[i] = Drones[i].Clone();
@@ -162,7 +196,7 @@ internal sealed class CarrierSaveData
     }
 }
 
-/// <summary>航母与 8 架无人机三弹种进度的伴生 JSON 账本（零 Unity/BepInEx 依赖，支持原子写与跨槽融合）。</summary>
+/// <summary>航母、五大科技、维修仓与 8 架无人机三弹种进度的伴生 JSON 账本（纯托管 BCL）。</summary>
 internal sealed class CarrierSaveStore
 {
     private readonly string _jsonPath;
@@ -276,40 +310,25 @@ internal sealed class CarrierSaveStore
                 }
                 cur.Normalize();
                 var changed = false;
-                if (entryPair.Value.Level > cur.Level)
+                if (entryPair.Value.Level > cur.Level) { cur.Level = entryPair.Value.Level; changed = true; }
+                if (entryPair.Value.VlsTubeReady > cur.VlsTubeReady) { cur.VlsTubeReady = entryPair.Value.VlsTubeReady; changed = true; }
+                if (entryPair.Value.RepairParts > cur.RepairParts) { cur.RepairParts = entryPair.Value.RepairParts; changed = true; }
+                for (var t = 0; t < CarrierRules.TechTypeCount; t++)
                 {
-                    cur.Level = entryPair.Value.Level;
-                    changed = true;
-                }
-                if (entryPair.Value.VlsTubeReady > cur.VlsTubeReady)
-                {
-                    cur.VlsTubeReady = entryPair.Value.VlsTubeReady;
-                    changed = true;
+                    if (entryPair.Value.Techs[t] > cur.Techs[t]) { cur.Techs[t] = entryPair.Value.Techs[t]; changed = true; }
                 }
                 for (var a = 0; a < CarrierRules.ArmorySlotCount; a++)
                 {
-                    if (entryPair.Value.Armory[a] > cur.Armory[a])
-                    {
-                        cur.Armory[a] = entryPair.Value.Armory[a];
-                        changed = true;
-                    }
+                    if (entryPair.Value.Armory[a] > cur.Armory[a]) { cur.Armory[a] = entryPair.Value.Armory[a]; changed = true; }
                 }
                 for (var i = 0; i < CarrierRules.MaxDronePads; i++)
                 {
                     var srcD = entryPair.Value.Drones[i];
                     var dstD = cur.Drones[i];
-                    if (srcD.AmmoLeft > dstD.AmmoLeft)
-                    {
-                        dstD.AmmoLeft = srcD.AmmoLeft;
-                        changed = true;
-                    }
+                    if (srcD.AmmoLeft > dstD.AmmoLeft) { dstD.AmmoLeft = srcD.AmmoLeft; changed = true; }
                     for (var b = 0; b < CarrierRules.AmmoBranchCount; b++)
                     {
-                        if (srcD.Levels[b] > dstD.Levels[b])
-                        {
-                            dstD.Levels[b] = srcD.Levels[b];
-                            changed = true;
-                        }
+                        if (srcD.Levels[b] > dstD.Levels[b]) { dstD.Levels[b] = srcD.Levels[b]; changed = true; }
                     }
                 }
                 if (changed) merged++;

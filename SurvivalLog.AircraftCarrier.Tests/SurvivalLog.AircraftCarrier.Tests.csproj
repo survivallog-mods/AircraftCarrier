@@ -10,6 +10,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../SurvivalLog.AircraftCarrier/CarrierAudioMath.cs" />
+    <Compile Include="../SurvivalLog.AircraftCarrier/CarrierMaterialsCatalog.cs" />
     <Compile Include="../SurvivalLog.AircraftCarrier/CarrierRules.cs" />
     <Compile Include="../SurvivalLog.AircraftCarrier/CarrierSaveStore.cs" />
   </ItemGroup>

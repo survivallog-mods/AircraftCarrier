@@ -15,15 +15,7 @@ internal static class CarrierConfig
     internal const string ResName = "P_AircraftCarrier";
     internal static readonly ModDevices.Def Def = new ModDevices.Def(Id, "ac_aircraft_carrier.png", biteByAll: true);
 
-    internal static readonly int[] CraftMaterials =
-    {
-        9009, 9009,                         // 核心芯片 ×2
-        20378, 20378, 20378, 20378, 20378, 20378, // 碳纤维板 ×6
-        20373, 20373, 20373, 20373, 20373, 20373, 20373, 20373, // 不锈钢板 ×8
-        20371, 20371, 20371, 20371, 20371, 20371, 20371, 20371, // 集成电路 ×8
-        20381, 20381, 20381, 20381,         // 重型电机 ×4
-        20372, 20372, 20372, 20372, 20372, 20372, // 电线 ×6
-    };
+    internal static int[] CraftMaterials => CarrierMaterialsCatalog.GetCarrierCraftMaterials();
 
     private const int DefenseLvKey = 4;
     private const string Lv4AppendText = "\\n新增：解锁 航空母舰";
@@ -100,7 +92,7 @@ internal static class CarrierConfig
         fn.ID = CommandFuncId;
         fn.BtnName = "航母总控";
         fn.BtnName_Local = "航母总控";
-        fn.BtnTips = "打开航空母舰总控台，升阶航母并管理 8 架武装无人机";
+        fn.BtnTips = "打开航空母舰总控台，升阶 5 级航母、研发五大科技并管理 8 架无人机";
         fn.BtnTips_Local = fn.BtnTips;
         fn.ConfirmInfo = "";
         fn.ConfirmInfo_Local = "";
@@ -157,12 +149,12 @@ internal static class CarrierConfig
         f.ICON = IconWebNow;
         f.FurniturePrice = 0; f.PawnPrice = 0; f.PurchaseRewardSetId = 0;
         f.InstallTime = 3600;
-        f.Des = "门外 9×3 超大型陆基航空母舰。可升级解锁最多 8 架武装无人机与 VLS 垂发导弹；选中单架无人机可独立切换弹种并升级。";
+        f.Des = "门外 9×3 超大型陆基航空母舰（需电力驱动）。支持 5 级升阶解锁 1~8 架无人机与 VLS 垂发导弹，并可研发护甲、火力、库存、自动维修与能耗优化五大科技。";
         f.Des_Local = f.Des;
         f.FurnitureType = 0; f.ShopPage = 0; f.DemoTwoMode = 0;
         f.SlotType = 10;
         f.isAutoSilence = false; f.isShowName = true; f.ShowStorage = 0; f.isShowHP = true;
-        var hpFloor = Math.Max(6000, f.FurnitureHPMax);
+        var hpFloor = Math.Max(CarrierRules.GetTier(1).MaxHp, f.FurnitureHPMax);
         f.FurnitureHP = hpFloor; f.FurnitureHPMax = hpFloor;
         f.FurnitureLowHP = ""; f.FurnitureLowHP_Local = "";
         f.isFurnitureDead = false; f.FurnitureDeadText = ""; f.FurnitureDeadText_Local = "";
@@ -172,7 +164,7 @@ internal static class CarrierConfig
         f.RemoveGet = L();
         f.ActionId = 2; f.ActionPos = "";
         f.PlantFurnitureID = 0; f.CookFurnitureID = 0; f.VaseCapacity = 0; f.BagId = 0;
-        f.IsElectrical = false; f.ElectricalType = 0; f.ColdRate = 0f; f.PowerCost = 0;
+        f.IsElectrical = true; f.ElectricalType = 1; f.ColdRate = 0f; f.PowerCost = CarrierRules.StandbyBasePowerCost;
         f.PowerMode = 0; f.HeatOutput = 0; f.ElectricalFurnitureID = 0;
         f.RestoreCoeff = 0f; f.DefReduceCoeff = 0f;
         f.InCodex = true;

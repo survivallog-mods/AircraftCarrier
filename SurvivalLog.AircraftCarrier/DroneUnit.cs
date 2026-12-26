@@ -19,12 +19,6 @@ internal enum DroneState
 /// <summary>单架舰载武装无人机：起降作战、逐步补弹、12 格仿官方机器人分格电量/弹药条、三弹种升级。</summary>
 internal sealed class DroneUnit : MonoBehaviour
 {
-    private const int BarSegments = 12;
-    private static readonly Color BarBlue  = new(0.35f, 0.78f, 0.98f, 1f);
-    private static readonly Color BarAmber = new(0.96f, 0.70f, 0.24f, 1f);
-    private static readonly Color BarRed   = new(0.94f, 0.28f, 0.24f, 1f);
-    private static readonly Color BarEmpty = new(0.14f, 0.18f, 0.23f, 1f);
-
     internal static readonly List<DroneUnit> ActiveUnits = new();
 
     internal CarrierController Owner { get; private set; }
@@ -39,19 +33,23 @@ internal sealed class DroneUnit : MonoBehaviour
     internal AmmoType CurrentAmmo => SaveData.CurrentAmmo;
     internal int CurrentAmmoLevel => SaveData.GetLevel(CurrentAmmo);
     internal AmmoLevelSpec CurrentSpec => CarrierRules.GetAmmoSpec(CurrentAmmo, CurrentAmmoLevel);
+    internal int FireTechLv => Owner != null ? Owner.FirepowerTechLv : 0;
+    internal int EffectiveDamage => CarrierRules.ComputeDroneDamage(CurrentSpec.Damage, FireTechLv);
+    internal float EffectiveBurnDps => CarrierRules.ComputeDroneBurnDps(CurrentSpec.BurnDps, FireTechLv);
+    internal int EffectiveMaxAmmo => CarrierRules.ComputeDroneMaxAmmo(CurrentSpec.MaxAmmo, FireTechLv);
+    internal float EffectiveReloadSeconds => CarrierRules.ComputeDroneReloadSeconds(CurrentSpec.ReloadSeconds, FireTechLv);
+    private Vector3 CarrierCenter => Owner != null ? Owner.transform.position : _homePos;
 
     private readonly List<Transform> _rotors = new();
-    private readonly MeshRenderer[] _barCells = new MeshRenderer[BarSegments];
-    private Transform _barRoot;
-    private Material _unitMat, _ringMat;
-    private GameObject _selRingGo;
+    private readonly DroneHudVisuals _hud = new();
+    private Material _unitMat;
     private Vector3 _homePos;
     private Quaternion _homeRot;
     private Zombie _target;
-    private float _fireCd, _reloadTimer, _orbitAngle;
-    private int _reloadStartAmmo, _reloadTargetAmmo, _lastLitCells = -1, _lastColorTier = -1;
+    private float _fireCd, _reloadTimer, _orbitAngle, _loiterTimer, _rescanCd;
+    private int _reloadStartAmmo, _reloadTargetAmmo;
     private Vector4 _lastEmis;
-    private bool _init;
+    private bool _init, _rtbForReload;
 
     public DroneUnit(IntPtr p) : base(p) { }
     public DroneUnit() { }
@@ -69,9 +67,13 @@ internal sealed class DroneUnit : MonoBehaviour
 
     internal string GetDisplayState()
     {
+        if (Owner != null && !Owner.IsPowered && State == DroneState.Parked)
+            return "停电待机";
         if (State == DroneState.Parked && AmmoLeft <= 0 && Owner != null && !Owner.IsUnlimitedAmmo
             && CarrierArmory.GetStock(Owner, CurrentAmmo) <= 0)
             return "弹药耗尽";
+        if (State == DroneState.Combat && _target == null && _loiterTimer > 0f)
+            return "空中巡逻";
         return StateText(State);
     }
 
@@ -114,9 +116,8 @@ internal sealed class DroneUnit : MonoBehaviour
         foreach (var t in GetComponentsInChildren<Transform>(true))
             if (t.name.StartsWith("Rotor_")) _rotors.Add(t);
 
-        BuildSelectionRing();
-        BuildAmmoBar();
-        MaxAmmo = CurrentSpec.MaxAmmo;
+        _hud.Build(transform);
+        MaxAmmo = EffectiveMaxAmmo;
         AmmoLeft = Owner.IsUnlimitedAmmo ? MaxAmmo : Mathf.Clamp(SaveData.AmmoLeft, 0, MaxAmmo);
         _reloadTargetAmmo = AmmoLeft;
         RefreshAmmoStats(refill: false);
@@ -124,77 +125,10 @@ internal sealed class DroneUnit : MonoBehaviour
         _init = true;
     }
 
-    private void BuildSelectionRing()
-    {
-        _selRingGo = new GameObject("AC_SelectRing");
-        _selRingGo.transform.SetParent(transform, false);
-        _selRingGo.transform.localPosition = new Vector3(0f, 0.05f, 0f);
-        _ringMat = CarrierModelSupply.FxSelRingMat ?? CarrierMaterials.CreateUnlit("AC_SelRingMat", new Color(0.95f, 0.72f, 0.30f, 0.88f), transparent: true);
-        const int segs = 18;
-        const float radius = 0.36f;
-        for (var i = 0; i < segs; i++)
-        {
-            var a = i * (Mathf.PI * 2f / segs);
-            var seg = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            var c = seg.GetComponent<Collider>();
-            if (c != null) Object.Destroy(c);
-            seg.transform.SetParent(_selRingGo.transform, false);
-            seg.transform.localPosition = new Vector3(Mathf.Cos(a) * radius, 0f, Mathf.Sin(a) * radius);
-            seg.transform.localRotation = Quaternion.Euler(0f, -a * Mathf.Rad2Deg, 0f);
-            seg.transform.localScale = new Vector3(0.028f, 0.012f, 0.115f);
-            if (_ringMat != null) seg.GetComponent<MeshRenderer>().sharedMaterial = _ringMat;
-        }
-        _selRingGo.SetActive(false);
-    }
-
-    /// <summary>1:1 复刻官方机器人头顶 12 格分段细长进度条（深色底框 + 独立分格 + 三段变色）。</summary>
-    private void BuildAmmoBar()
-    {
-        var bgMat = CarrierModelSupply.FxBarBgMat;
-        var cellMat = CarrierModelSupply.FxBarCellMat;
-        if (bgMat == null || cellMat == null) return;
-
-        var root = new GameObject("AC_AmmoBar");
-        root.transform.SetParent(transform, false);
-        root.transform.localPosition = new Vector3(0f, 0.38f, 0f);
-        _barRoot = root.transform;
-
-        // 1:1 对齐官方机器人纤细电量条比例（横向 0.44 × 纵向纤细 0.026，约 17:1）
-        const float totalW = 0.44f;
-        const float totalH = 0.026f;
-        const float padX = 0.008f;
-        const float padY = 0.0045f;
-        const float gap = 0.005f;
-
-        var bg = GameObject.CreatePrimitive(PrimitiveType.Quad);
-        var bgc = bg.GetComponent<Collider>(); if (bgc != null) Object.Destroy(bgc);
-        bg.transform.SetParent(_barRoot, false);
-        bg.transform.localPosition = Vector3.zero;
-        bg.transform.localScale = new Vector3(totalW, totalH, 1f);
-        bg.GetComponent<MeshRenderer>().sharedMaterial = bgMat;
-
-        var innerW = totalW - padX * 2f;
-        var cellW = (innerW - gap * (BarSegments - 1)) / BarSegments;
-        var cellH = totalH - padY * 2f;
-        var startX = -innerW * 0.5f + cellW * 0.5f;
-
-        for (var i = 0; i < BarSegments; i++)
-        {
-            var cell = GameObject.CreatePrimitive(PrimitiveType.Quad);
-            var cc = cell.GetComponent<Collider>(); if (cc != null) Object.Destroy(cc);
-            cell.transform.SetParent(_barRoot, false);
-            cell.transform.localPosition = new Vector3(startX + i * (cellW + gap), 0f, -0.003f);
-            cell.transform.localScale = new Vector3(cellW, cellH, 1f);
-            var mr = cell.GetComponent<MeshRenderer>();
-            mr.sharedMaterial = cellMat;
-            _barCells[i] = mr;
-        }
-    }
-
     internal void SetSelected(bool selected)
     {
         IsSelected = selected;
-        if (_selRingGo != null) _selRingGo.SetActive(selected);
+        _hud.SetSelected(selected);
     }
 
     internal void SyncHome(Vector3 homePos, Quaternion homeRot)
@@ -217,19 +151,18 @@ internal sealed class DroneUnit : MonoBehaviour
         ReloadProgress = 1f;
         if (State == DroneState.Reloading) State = DroneState.Parked;
         SaveData.AmmoLeft = 0;
-        _lastLitCells = -1;
+        _hud.InvalidateAmmoBar();
         UpdateAmmoBar(force: true);
         return Math.Max(0, total);
     }
 
     internal void RefreshAmmoStats(bool refill)
     {
-        var spec = CurrentSpec;
-        MaxAmmo = spec.MaxAmmo;
+        MaxAmmo = EffectiveMaxAmmo;
         if (refill || (Owner != null && Owner.IsUnlimitedAmmo)) { AmmoLeft = MaxAmmo; ReloadProgress = 1f; }
         else AmmoLeft = Mathf.Clamp(AmmoLeft, 0, MaxAmmo);
         SaveData.AmmoLeft = AmmoLeft;
-        _lastLitCells = -1;
+        _hud.InvalidateAmmoBar();
         UpdateAmmoBar(force: true);
     }
 
@@ -237,7 +170,7 @@ internal sealed class DroneUnit : MonoBehaviour
     {
         ActiveUnits.Remove(this);
         if (_unitMat != null) Object.Destroy(_unitMat);
-        if (_ringMat != null && _ringMat != CarrierModelSupply.FxSelRingMat) Object.Destroy(_ringMat);
+        _hud.Dispose();
     }
 
     public void Update()
@@ -247,17 +180,12 @@ internal sealed class DroneUnit : MonoBehaviour
 
         var scale = AircraftCarrierPlugin.DroneScale != null ? AircraftCarrierPlugin.DroneScale.Value : 1f;
         transform.localScale = Vector3.one * scale;
-
-        if (IsSelected && _selRingGo != null)
-        {
-            var pulse = 1.0f + 0.07f * Mathf.Sin(Time.unscaledTime * 5.2f);
-            _selRingGo.transform.localScale = new Vector3(pulse, 1f, pulse);
-            _selRingGo.transform.Rotate(0f, 38f * Time.unscaledDeltaTime, 0f, Space.Self);
-        }
+        _hud.TickSelectionRing(IsSelected);
 
         var dt = Time.deltaTime;
+        var powered = Owner == null || Owner.IsPowered;
         var cruiseY = _homePos.y + 1.85f + (PadIndex % 4) * 0.18f;
-        var spinDeg = (State == DroneState.Parked || State == DroneState.Reloading) ? 140f : 1850f;
+        var spinDeg = !powered ? 0f : ((State == DroneState.Parked || State == DroneState.Reloading) ? 140f : 1850f);
         for (var i = 0; i < _rotors.Count; i++)
         {
             var r = _rotors[i];
@@ -266,7 +194,10 @@ internal sealed class DroneUnit : MonoBehaviour
         }
 
         _fireCd = Mathf.Max(0f, _fireCd - dt);
-        var detRange = AircraftCarrierPlugin.DetectionRange != null ? AircraftCarrierPlugin.DetectionRange.Value : 16f;
+        _rescanCd = Mathf.Max(0f, _rescanCd - dt);
+        var detRange = Owner != null ? Owner.EffectiveDetectionRange : CarrierRules.BaseDetectionRange;
+        var airborneRange = CarrierRules.ComputeAirborneSearchRange(detRange);
+        var carrierCenter = CarrierCenter;
 
         switch (State)
         {
@@ -274,39 +205,62 @@ internal sealed class DroneUnit : MonoBehaviour
                 transform.position = _homePos;
                 transform.rotation = _homeRot;
                 ReloadProgress = 1f;
-                if (AmmoLeft < MaxAmmo && TryStartReloadFromArmory())
-                    break;
-                if (AmmoLeft > 0 && CarrierWorldCache.FindNearest(_homePos, detRange, out _) != null)
-                    State = DroneState.Takeoff;
+                _rtbForReload = false;
+                _loiterTimer = 0f;
+                _target = null;
+                if (!powered) break;
+                var hasThreat = CarrierWorldCache.FindNearest(carrierCenter, detRange, out _) != null;
+                if (hasThreat)
+                {
+                    if (AmmoLeft >= CarrierRules.ComputeDroneScrambleMinAmmo(MaxAmmo))
+                    {
+                        State = DroneState.Takeoff;
+                        break;
+                    }
+                    if (AmmoLeft < MaxAmmo && TryStartReloadFromArmory()) break;
+                    if (AmmoLeft > 0) State = DroneState.Takeoff;
+                }
+                else if (AmmoLeft < MaxAmmo) TryStartReloadFromArmory();
                 break;
             case DroneState.Takeoff:
+                if (!powered) { EnterRtb(forReload: false); break; }
                 var liftPos = new Vector3(_homePos.x, cruiseY, _homePos.z);
                 transform.position = Vector3.MoveTowards(transform.position, liftPos, 2.2f * dt);
-                if (Vector3.Distance(transform.position, liftPos) < 0.08f) State = DroneState.Combat;
+                if (Vector3.Distance(transform.position, liftPos) < 0.08f)
+                {
+                    _loiterTimer = 0f;
+                    _rescanCd = 0f;
+                    State = DroneState.Combat;
+                }
                 break;
             case DroneState.Combat:
-                TickCombat(dt, detRange, cruiseY);
+                if (!powered) { EnterRtb(forReload: false); break; }
+                TickCombat(dt, carrierCenter, airborneRange, cruiseY);
                 break;
             case DroneState.RTB:
+                if (powered && TryResumeAirborneCombat(carrierCenter, airborneRange)) break;
                 var approach = new Vector3(_homePos.x, cruiseY, _homePos.z);
                 MoveTowardsFacing(approach, 3.8f * dt);
                 if (Vector3.Distance(transform.position, approach) < 0.18f) State = DroneState.Landing;
                 break;
             case DroneState.Landing:
+                if (powered && TryResumeAirborneCombat(carrierCenter, airborneRange)) break;
                 transform.position = Vector3.MoveTowards(transform.position, _homePos, 2.0f * dt);
                 transform.rotation = Quaternion.Slerp(transform.rotation, _homeRot, dt * 6f);
                 if (Vector3.Distance(transform.position, _homePos) < 0.05f)
                 {
-                    if (AmmoLeft < MaxAmmo && TryStartReloadFromArmory()) break;
+                    _rtbForReload = false;
+                    if (powered && AmmoLeft < MaxAmmo && TryStartReloadFromArmory()) break;
                     State = DroneState.Parked;
                 }
                 break;
             case DroneState.Reloading:
                 transform.position = _homePos;
                 transform.rotation = _homeRot;
+                if (!powered) break;
                 var gained = Math.Max(1, _reloadTargetAmmo - _reloadStartAmmo);
                 var ratioGain = (float)gained / Math.Max(1, MaxAmmo);
-                var reloadDur = Mathf.Max(1.0f, CurrentSpec.ReloadSeconds * Mathf.Clamp(ratioGain, 0.20f, 1f));
+                var reloadDur = Mathf.Max(0.8f, EffectiveReloadSeconds * Mathf.Clamp(ratioGain, 0.20f, 1f));
                 _reloadTimer += dt;
                 ReloadProgress = Mathf.Clamp01(_reloadTimer / reloadDur);
                 AmmoLeft = Mathf.Clamp(_reloadStartAmmo + Mathf.FloorToInt(ReloadProgress * gained), 0, _reloadTargetAmmo);
@@ -320,15 +274,38 @@ internal sealed class DroneUnit : MonoBehaviour
                 break;
         }
 
-        UpdateLed();
+        UpdateLed(powered);
         UpdateAmmoBar(force: false);
     }
 
-    public void LateUpdate()
+    public void LateUpdate() => _hud.FaceCamera(Camera.main);
+
+    private void EnterRtb(bool forReload)
     {
-        if (_barRoot == null) return;
-        var cam = Camera.main;
-        if (cam != null) _barRoot.rotation = cam.transform.rotation;
+        _rtbForReload = forReload;
+        _target = null;
+        _loiterTimer = 0f;
+        _rescanCd = 0.25f;
+        State = DroneState.RTB;
+    }
+
+    private bool TryResumeAirborneCombat(Vector3 carrierCenter, float airborneRange)
+    {
+        if (_rtbForReload || AmmoLeft <= 0 || _rescanCd > 0f) return false;
+        _rescanCd = 0.25f;
+        var found = CarrierWorldCache.FindBestAirborneTarget(carrierCenter, transform.position, airborneRange, out _);
+        if (found == null) return false;
+        _target = found;
+        _loiterTimer = 0f;
+        State = DroneState.Combat;
+        return true;
+    }
+
+    private static float HorizontalSqrDist(Vector3 a, Vector3 b)
+    {
+        var dx = a.x - b.x;
+        var dz = a.z - b.z;
+        return dx * dx + dz * dz;
     }
 
     private bool TryStartReloadFromArmory()
@@ -347,63 +324,48 @@ internal sealed class DroneUnit : MonoBehaviour
         Owner?.MarkSaveDirty();
         _reloadTimer = 0f;
         ReloadProgress = 0f;
+        CarrierAudio.PlayDroneReload(_homePos);
         return true;
     }
 
-    private void UpdateAmmoBar(bool force)
-    {
-        if (_barRoot == null || _barCells[0] == null) return;
-        var frac = MaxAmmo > 0 ? Mathf.Clamp01((float)AmmoLeft / MaxAmmo) : 0f;
-        if (State == DroneState.Reloading && MaxAmmo > 0)
-        {
-            var gained = Math.Max(1, _reloadTargetAmmo - _reloadStartAmmo);
-            frac = Mathf.Clamp01((_reloadStartAmmo + ReloadProgress * gained) / MaxAmmo);
-        }
+    private void UpdateAmmoBar(bool force) =>
+        _hud.UpdateAmmoBar(AmmoLeft, MaxAmmo, State, _reloadStartAmmo, _reloadTargetAmmo, ReloadProgress, force);
 
-        var lit = Mathf.Clamp(Mathf.CeilToInt(frac * BarSegments - 0.001f), 0, BarSegments);
-        var tier = frac > 0.60f ? 2 : (frac > 0.25f ? 1 : 0);
-        if (!force && lit == _lastLitCells && tier == _lastColorTier && State != DroneState.Reloading) return;
-        _lastLitCells = lit;
-        _lastColorTier = tier;
-
-        var activeCol = tier == 2 ? BarBlue : (tier == 1 ? BarAmber : BarRed);
-        for (var i = 0; i < BarSegments; i++)
-        {
-            var mr = _barCells[i];
-            if (mr == null) continue;
-            if (i < lit)
-            {
-                var c = activeCol;
-                if (State == DroneState.Reloading && i == lit - 1)
-                {
-                    var p = 0.72f + 0.28f * Mathf.Abs(Mathf.Sin(Time.unscaledTime * 6f));
-                    c = new Color(c.r * p, c.g * p, c.b * p, 1f);
-                }
-                DroneWeaponFx.SetTint(mr, c);
-            }
-            else DroneWeaponFx.SetTint(mr, BarEmpty);
-        }
-    }
-
-    private void TickCombat(float dt, float detRange, float cruiseY)
+    private void TickCombat(float dt, Vector3 carrierCenter, float airborneRange, float cruiseY)
     {
         if (AmmoLeft <= 0 && (AircraftCarrierPlugin.AmmoConsumeEnabled == null || AircraftCarrierPlugin.AmmoConsumeEnabled.Value))
-        { State = DroneState.RTB; return; }
+        { EnterRtb(forReload: true); return; }
 
-        Vector3 targetPos;
-        if (_target == null || !CarrierWorldCache.TryGetPosition(_target, out targetPos)
-            || Vector3.Distance(_homePos, targetPos) > detRange + 3f)
+        var leash = airborneRange + 3f;
+        var targetPos = Vector3.zero;
+        var valid = _target != null
+            && CarrierWorldCache.TryGetPosition(_target, out targetPos)
+            && HorizontalSqrDist(carrierCenter, targetPos) <= leash * leash;
+        if (!valid)
         {
-            _target = CarrierWorldCache.FindNearest(_homePos, detRange, out targetPos);
-            if (_target == null) { State = DroneState.RTB; return; }
+            if (_target != null || _rescanCd <= 0f)
+            {
+                _rescanCd = 0.20f;
+                _target = CarrierWorldCache.FindBestAirborneTarget(carrierCenter, transform.position, airborneRange, out targetPos);
+            }
+            if (_target == null)
+            {
+                _loiterTimer += dt;
+                var overwatch = new Vector3(carrierCenter.x, cruiseY, carrierCenter.z);
+                MoveTowardsFacing(overwatch, 2.4f * dt);
+                if (_loiterTimer >= CarrierRules.DroneAirborneLoiterSeconds) EnterRtb(forReload: false);
+                return;
+            }
         }
 
+        _loiterTimer = 0f;
         _orbitAngle += dt * 0.75f;
         var desired = new Vector3(targetPos.x + Mathf.Cos(_orbitAngle) * 2.5f, cruiseY, targetPos.z + Mathf.Sin(_orbitAngle) * 2.5f);
         transform.position = Vector3.MoveTowards(transform.position, desired, 3.8f * dt);
         var look = targetPos - transform.position; look.y = 0f;
         if (look.sqrMagnitude > 0.01f) transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(look.normalized), dt * 8f);
-        if (_fireCd <= 0f && Vector3.Distance(transform.position, targetPos) <= 7.8f) FireAt(_target, targetPos);
+        var engageRange = Owner != null ? Owner.EffectiveDroneEngageRange : CarrierRules.BaseDroneEngageRange;
+        if (_fireCd <= 0f && Vector3.Distance(transform.position, targetPos) <= engageRange) FireAt(_target, targetPos);
     }
 
     private void MoveTowardsFacing(Vector3 dest, float step)
@@ -423,32 +385,38 @@ internal sealed class DroneUnit : MonoBehaviour
 
         if (ammo == AmmoType.Normal)
         {
-            var dmg = spec.Damage;
+            var dmg = EffectiveDamage;
+            CarrierAudio.PlayBulletFire(muzzle);
             DroneWeaponFx.SpawnMuzzleFlash(muzzle, transform.forward, new Color(1f, 0.92f, 0.55f, 0.95f), 0.34f);
             DroneWeaponFx.SpawnBulletFlight(muzzle, aim, 38f, new Color(1f, 0.90f, 0.42f, 1f), () =>
             {
                 CarrierCombatHelper.DamageSingle(target, dmg);
+                CarrierAudio.PlayBulletHit(aim);
                 DroneWeaponFx.SpawnImpactSparks(aim, new Color(1f, 0.85f, 0.35f, 0.95f));
             });
         }
         else if (ammo == AmmoType.Explosive)
         {
+            CarrierAudio.PlayExplosiveFire(muzzle);
             DroneWeaponFx.SpawnMuzzleFlash(muzzle, transform.forward, new Color(1f, 0.70f, 0.24f, 0.95f), 0.42f);
-            var hitP = targetPos; var rad = spec.Radius; var dmg = spec.Damage;
+            var hitP = targetPos; var rad = spec.Radius; var dmg = EffectiveDamage;
             DroneWeaponFx.SpawnExplosiveShell(muzzle, aim, 17f, () =>
             {
                 CarrierCombatHelper.DamageArea(hitP, rad, dmg, 0.65f);
+                CarrierAudio.PlayExplosiveBoom(hitP);
                 DroneWeaponFx.SpawnExplosion(hitP, rad, large: false);
             });
         }
         else
         {
+            CarrierAudio.PlayIncendiaryFire(muzzle);
             DroneWeaponFx.SpawnMuzzleFlash(muzzle, transform.forward, new Color(1f, 0.46f, 0.14f, 0.95f), 0.40f);
-            var hitP = targetPos; var rad = spec.Radius; var dmg = spec.Damage; var dps = spec.BurnDps; var dur = spec.BurnSeconds;
+            var hitP = targetPos; var rad = spec.Radius; var dmg = EffectiveDamage; var dps = EffectiveBurnDps; var dur = spec.BurnSeconds;
             DroneWeaponFx.SpawnIncendiaryShell(muzzle, aim, 15f, () =>
             {
                 CarrierCombatHelper.DamageArea(hitP, rad, dmg, 0.75f);
                 CarrierCombatHelper.SpawnBurnZone(hitP, rad, dps, dur);
+                CarrierAudio.PlayIncendiaryBoom(hitP);
                 DroneWeaponFx.SpawnImpactSparks(hitP + Vector3.up * 0.35f, new Color(1f, 0.48f, 0.10f, 0.95f));
             });
         }
@@ -462,11 +430,12 @@ internal sealed class DroneUnit : MonoBehaviour
         }
     }
 
-    private void UpdateLed()
+    private void UpdateLed(bool powered)
     {
         if (_unitMat == null) return;
         Color c;
-        if (State == DroneState.Reloading)
+        if (!powered) c = Color.black;
+        else if (State == DroneState.Reloading)
             c = new Color(0.22f, 0.92f, 1.0f) * (0.7f + 0.9f * Mathf.Abs(Mathf.Sin(Time.unscaledTime * 4.2f)));
         else
         {

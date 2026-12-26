@@ -2,15 +2,13 @@ using System;
 using System.Collections.Generic;
 using GameCore.HotUpdate;
 using GameCore.HotUpdate.Battle.Logic;
-using GameCore.HotUpdate.Battle.Show;
 using Il2CppInterop.Runtime;
-using SurvivalLog.ModShared;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
 namespace SurvivalLog.AircraftCarrier;
 
-/// <summary>挂在每台航空母舰实例上的总控组件：管理存档进度、8 架无人机编队与按游戏时钟恢复的 VLS 战略垂发导弹。</summary>
+/// <summary>挂在每台航空母舰实例上的总控组件：5 级升阶、五大科技、供电门控、自动维修、8 架无人机与 VLS 垂发导弹。</summary>
 internal sealed class CarrierController : MonoBehaviour
 {
     internal static readonly List<CarrierController> AllCarriers = new();
@@ -18,40 +16,99 @@ internal sealed class CarrierController : MonoBehaviour
     internal long LogicInstanceId { get; private set; }
     internal string SaveKey { get; private set; } = $"{CarrierConfig.Id}#pending";
     internal CarrierSaveData SaveData => AircraftCarrierPlugin.SaveStore.GetOrNew(WorldGeneration.Key, SaveKey);
+    internal bool IsPowered { get; private set; } = true;
 
     private readonly Transform[] _padAnchors = new Transform[CarrierRules.MaxDronePads];
     private readonly List<Transform> _vlsMuzzles = new();
     private readonly DroneUnit[] _drones = new DroneUnit[CarrierRules.MaxDronePads];
-    private Transform _spotFwdTr, _spotFwdTgt, _spotAftTr, _spotAftTgt;
-    private Light _spotFwdLight, _spotAftLight;
-    private int _vlsMuzzleIdx, _lastGameSec = -1, _lastFireGameSec = -999999;
-    private float _fallbackGameSec, _scanCd = 1.0f, _durCheckCd = 0.25f, _lightCheckCd, _vlsRealCd, _saveFlushCd;
-    private bool _init, _fleetSpawned, _lightsBuilt, _saveDirty;
+    private readonly CarrierDeckLights _deckLights = new();
+    private int _vlsMuzzleIdx, _lastGameSec = -1, _lastFireGameSec = -999999, _lastPushedPowerCost = -1;
+    private float _fallbackGameSec, _scanCd = 1.0f, _durCheckCd = 0.25f, _lightCheckCd, _powerCheckCd, _powerRefreshCd, _vlsRealCd, _saveFlushCd;
+    private float _armorDamageCarry, _repairHpAcc;
+    private bool _init, _fleetSpawned, _saveDirty, _powerRegistered, _isAutoRepairing;
 
     public CarrierController(IntPtr p) : base(p) { }
     public CarrierController() { }
 
     internal int VlsTubeReady => SaveData.VlsTubeReady;
     internal int VlsArmoryStock => SaveData.GetArmory(ArmorySlot.Missile);
-    internal int VlsStock => VlsArmoryStock;
     internal bool IsUnlimitedAmmo => AircraftCarrierPlugin.AmmoConsumeEnabled != null && !AircraftCarrierPlugin.AmmoConsumeEnabled.Value;
+    internal int FirepowerTechLv => SaveData.GetTech(CarrierTechType.Firepower);
+    internal int EffectiveMaxHp => CarrierRules.ComputeMaxHp(SaveData.Level, SaveData.GetTech(CarrierTechType.Armor));
+    internal int ArmorReductionPct => (int)Math.Round(CarrierRules.GetArmorDamageReduction(SaveData.GetTech(CarrierTechType.Armor)) * 100f);
+    internal int CombatDroneCount
+    {
+        get
+        {
+            var n = 0;
+            for (var i = 0; i < _drones.Length; i++)
+            {
+                var d = _drones[i];
+                if (d != null && (d.State == DroneState.Takeoff || d.State == DroneState.Combat || d.State == DroneState.RTB || d.State == DroneState.Landing)) n++;
+            }
+            return n;
+        }
+    }
+
+    internal int ReloadingDroneCount
+    {
+        get
+        {
+            var n = 0;
+            for (var i = 0; i < _drones.Length; i++)
+            {
+                var d = _drones[i];
+                if (d != null && d.State == DroneState.Reloading) n++;
+            }
+            return n;
+        }
+    }
+
+    internal bool IsVlsLoading => IsPowered && EffectiveVlsMaxStock > 0 && VlsTubeReady < EffectiveVlsMaxStock && VlsArmoryStock > 0 && EffectiveVlsRechargeGameSec > 0;
+    internal bool IsAutoRepairing => IsPowered && _isAutoRepairing;
+    internal CarrierPowerMode PowerMode => CarrierRules.ResolvePowerMode(CombatDroneCount, ReloadingDroneCount, IsVlsLoading, IsAutoRepairing);
+    internal int RawPowerCost => CarrierRules.ComputeDynamicRawPowerCost(SaveData.Level, CombatDroneCount, ReloadingDroneCount, IsVlsLoading, IsAutoRepairing);
+    internal int CurrentPowerCost => CarrierRules.ComputeDynamicPowerCost(SaveData.Level, SaveData.GetTech(CarrierTechType.Energy), CombatDroneCount, ReloadingDroneCount, IsVlsLoading, IsAutoRepairing);
+    internal int StandbyPowerCost => CarrierRules.ComputeStandbyPowerCost(SaveData.Level, SaveData.GetTech(CarrierTechType.Energy));
+    internal int PeakCombatPowerCost => CarrierRules.ComputePowerCost(SaveData.Level, SaveData.GetTech(CarrierTechType.Energy));
+    internal float EffectiveDetectionRange => CarrierRules.ComputeDetectionRange(
+        AircraftCarrierPlugin.DetectionRange != null ? AircraftCarrierPlugin.DetectionRange.Value : CarrierRules.BaseDetectionRange, FirepowerTechLv);
+    internal float EffectiveDroneEngageRange => CarrierRules.ComputeDroneEngageRange(FirepowerTechLv);
+    internal int EffectiveVlsMaxStock => CarrierRules.ComputeVlsMaxStock(SaveData.Level, FirepowerTechLv);
+    internal int EffectiveVlsDamage => CarrierRules.ComputeVlsDamage(SaveData.Level, FirepowerTechLv);
+    internal float EffectiveVlsRange => CarrierRules.ComputeVlsRange(SaveData.Level, FirepowerTechLv);
+    internal int EffectiveVlsRechargeGameSec => CarrierRules.ComputeVlsRechargeGameSec(SaveData.Level, FirepowerTechLv);
 
     internal int VlsNextLoadMinutes
     {
         get
         {
-            var tier = CarrierRules.GetTier(SaveData.Level);
-            if (tier.VlsMaxStock <= 0 || tier.VlsRechargeGameSec <= 0) return 0;
-            if (VlsTubeReady >= tier.VlsMaxStock || VlsArmoryStock <= 0) return 0;
-            var remSec = Math.Max(0, tier.VlsRechargeGameSec - SaveData.VlsLoadAccSec);
+            var maxTubes = EffectiveVlsMaxStock;
+            var rechargeSec = EffectiveVlsRechargeGameSec;
+            if (maxTubes <= 0 || rechargeSec <= 0) return 0;
+            if (VlsTubeReady >= maxTubes || VlsArmoryStock <= 0) return 0;
+            var remSec = Math.Max(0, rechargeSec - SaveData.VlsLoadAccSec);
             return Math.Max(1, (int)Math.Ceiling(remSec / 60.0));
         }
+    }
+
+    internal int ApplyArmorMitigation(int incomingDamage, float reduceRatio) =>
+        CarrierRules.ApplyArmorMitigation(incomingDamage, reduceRatio, ref _armorDamageCarry);
+
+    internal void ResetRepairHpAccumulator() => _repairHpAcc = 0f;
+
+    internal int ConsumeRepairHpAccumulator(float deltaHp, int maxNeed)
+    {
+        _repairHpAcc += deltaHp;
+        var whole = Math.Min((int)Math.Floor(_repairHpAcc), maxNeed);
+        if (whole > 0) _repairHpAcc -= whole;
+        return whole;
     }
 
     internal void Initialize()
     {
         CacheAnchors();
-        SetupNightLights();
+        _deckLights.Setup(IsPowered);
         if (!AllCarriers.Contains(this)) AllCarriers.Add(this);
         _init = true;
         TryActivateAtWorldPosition();
@@ -62,16 +119,25 @@ internal sealed class CarrierController : MonoBehaviour
         if (logicId == 0) return;
         LogicInstanceId = logicId;
         TryActivateAtWorldPosition();
+        EnsurePowerRegistered();
         SyncDurability();
     }
 
     internal DroneUnit GetDrone(int padIndex) => padIndex >= 0 && padIndex < _drones.Length ? _drones[padIndex] : null;
 
+    private void EnsurePowerRegistered()
+    {
+        if (_powerRegistered) return;
+        var f = ResolveLogicFurniture();
+        if (f == null) return;
+        _powerRegistered = true;
+        CarrierPowerArmorHooks.RegisterAndRefreshPower(this, f);
+    }
+
     private void TryActivateAtWorldPosition()
     {
         var p = transform.position;
         if (p.sqrMagnitude < 0.01f) return;
-
         var newKey = $"{CarrierConfig.Id}#{Mathf.RoundToInt(p.x)},{Mathf.RoundToInt(p.z)}";
 
         if (!_fleetSpawned)
@@ -80,8 +146,9 @@ internal sealed class CarrierController : MonoBehaviour
             _fleetSpawned = true;
             SaveData.Normalize();
             SyncFleet();
+            EnsurePowerRegistered();
             SyncDurability();
-            AircraftCarrierPlugin.Trace($"[AC] carrier activated key={SaveKey} logicId={LogicInstanceId} pos={p} vls={VlsStock}");
+            AircraftCarrierPlugin.Trace($"[AC] carrier activated key={SaveKey} logicId={LogicInstanceId} Lv{SaveData.Level} pwr={CurrentPowerCost}");
             return;
         }
 
@@ -95,10 +162,12 @@ internal sealed class CarrierController : MonoBehaviour
                 target.Level = oldData.Level;
                 target.VlsTubeReady = oldData.VlsTubeReady;
                 target.VlsLoadAccSec = oldData.VlsLoadAccSec;
-                for (var a = 0; a < CarrierRules.ArmorySlotCount; a++)
-                    target.Armory[a] = oldData.Armory[a];
-                for (var i = 0; i < CarrierRules.MaxDronePads; i++)
-                    target.Drones[i] = oldData.Drones[i].Clone();
+                target.RepairParts = oldData.RepairParts;
+                target.AutoRepairEnabled = oldData.AutoRepairEnabled;
+                target.RepairPartFrac = oldData.RepairPartFrac;
+                for (var t = 0; t < CarrierRules.TechTypeCount; t++) target.Techs[t] = oldData.Techs[t];
+                for (var a = 0; a < CarrierRules.ArmorySlotCount; a++) target.Armory[a] = oldData.Armory[a];
+                for (var i = 0; i < CarrierRules.MaxDronePads; i++) target.Drones[i] = oldData.Drones[i].Clone();
                 store.Remove(slot, SaveKey);
                 AircraftCarrierPlugin.SaveProgress();
                 AircraftCarrierPlugin.Trace($"[AC] carrier relocated {SaveKey} -> {newKey}");
@@ -111,7 +180,7 @@ internal sealed class CarrierController : MonoBehaviour
     {
         var data = SaveData;
         var next = CarrierRules.GetNextTier(data.Level);
-        if (next == null) { message = "航母已达最高等级（Lv3）"; return false; }
+        if (next == null) { message = $"航母已达最高等级（Lv{CarrierRules.MaxCarrierLevel}）"; return false; }
         if (!CarrierInventory.TryConsume(next.UpgradeCost))
         {
             message = "材料不足，无法升阶";
@@ -123,10 +192,48 @@ internal sealed class CarrierController : MonoBehaviour
         AircraftCarrierPlugin.SaveProgress();
         SyncFleet();
         SyncDurability();
-        message = $"航母升至 Lv{next.Level}！耐久上限 {next.MaxHp} · 已启用 {next.ActivePads} 架无人机";
+        CarrierPowerArmorHooks.NotifyPowerGridChanged();
+        message = $"航母升至 Lv{next.Level}！耐久上限 {EffectiveMaxHp} · 机位 {next.ActivePads} 架 · 功耗 {CurrentPowerCost}";
         CarrierInventory.Pop(message);
-        AircraftCarrierPlugin.Trace($"[AC] carrier {SaveKey} upgraded -> Lv{next.Level} hp={next.MaxHp}");
+        AircraftCarrierPlugin.Trace($"[AC] carrier {SaveKey} upgraded -> Lv{next.Level} hp={EffectiveMaxHp} pwr={CurrentPowerCost}");
         return true;
+    }
+
+    internal bool TryUpgradeTech(CarrierTechType tech, out string message)
+    {
+        var data = SaveData;
+        var curLv = data.GetTech(tech);
+        if (curLv >= CarrierRules.MaxTechLevel) { message = $"{CarrierRules.TechName(tech)} 已达满级"; return false; }
+        var nextLv = curLv + 1;
+        var cost = CarrierMaterialsCatalog.GetTechUpgradeCost(tech, nextLv);
+        if (!CarrierInventory.TryConsume(cost))
+        {
+            message = $"材料不足，无法研发 {CarrierRules.TechName(tech)} Lv{nextLv}";
+            CarrierInventory.Pop(message);
+            return false;
+        }
+        data.SetTech(tech, nextLv);
+        AircraftCarrierPlugin.SaveProgress();
+        if (tech == CarrierTechType.Armor) SyncDurability();
+        else if (tech == CarrierTechType.Firepower)
+        {
+            for (var i = 0; i < _drones.Length; i++) _drones[i]?.RefreshAmmoStats(refill: false);
+        }
+        else if (tech == CarrierTechType.Energy) CarrierPowerArmorHooks.NotifyPowerGridChanged();
+
+        message = $"{CarrierRules.TechName(tech)} 研发至 Lv{nextLv}！{CarrierRules.TechSummary(tech, nextLv)}";
+        CarrierInventory.Pop(message);
+        AircraftCarrierPlugin.Trace($"[AC] tech {tech} -> Lv{nextLv} key={SaveKey}");
+        return true;
+    }
+
+    internal void ToggleAutoRepair(out string message)
+    {
+        var data = SaveData;
+        data.AutoRepairEnabled = !data.AutoRepairEnabled;
+        AircraftCarrierPlugin.SaveProgress();
+        message = data.AutoRepairEnabled ? "自动维修已开启" : "自动维修已暂停";
+        CarrierInventory.Pop(message);
     }
 
     internal bool TryUpgradeDroneAmmo(int padIndex, out string message)
@@ -217,140 +324,55 @@ internal sealed class CarrierController : MonoBehaviour
             if (pad != null) d.SyncHome(pad.position, transform.rotation * Quaternion.Euler(0f, -90f, 0f));
         }
 
-        // 每 1.5s 校验一次真实耐久，防止游戏「工事加固对账」延迟把 Lv2/Lv3 上限钳回 6000
+        _powerCheckCd -= Time.unscaledDeltaTime;
+        if (_powerCheckCd <= 0f)
+        {
+            _powerCheckCd = 0.4f;
+            EnsurePowerRegistered();
+            var nextPowered = CarrierPowerArmorHooks.IsCarrierPowered(this);
+            if (nextPowered != IsPowered)
+            {
+                IsPowered = nextPowered;
+                AircraftCarrierPlugin.Trace($"[AC] power state -> powered={IsPowered} ({CarrierPowerArmorHooks.DescribePowerState(this)})");
+            }
+        }
+
         _durCheckCd -= Time.unscaledDeltaTime;
         if (_durCheckCd <= 0f) { _durCheckCd = 1.5f; SyncDurability(); }
 
-        // 自动感应昼夜环境光：夜晚开启甲板探照光影，白天自动柔和收暗不发白
         _lightCheckCd -= Time.unscaledDeltaTime;
-        if (_lightCheckCd <= 0f) { _lightCheckCd = 0.6f; UpdateDeckFloodLights(); }
+        if (_lightCheckCd <= 0f) { _lightCheckCd = 0.6f; _deckLights.UpdateLights(IsPowered); }
 
         if (_saveDirty) { _saveFlushCd -= Time.unscaledDeltaTime; if (_saveFlushCd <= 0f) { _saveDirty = false; AircraftCarrierPlugin.SaveProgress(); } }
 
-        TickVls(Time.deltaTime);
-    }
-
-    internal void GetLiveDurability(out int cur, out int max)
-    {
-        var tierMax = CarrierRules.GetTier(SaveData.Level).MaxHp;
-        cur = tierMax; max = tierMax;
-        try
+        if (IsPowered)
         {
-            var dur = GetDurabilityComponent(ResolveLogicFurniture());
-            if (dur != null && dur.MaxDurability > 0) { cur = dur.CurrentDurability; max = dur.MaxDurability; }
+            TickVls(Time.deltaTime);
+            _isAutoRepairing = CarrierRepairBay.TickAutoRepair(this, Time.deltaTime, isPowered: true);
         }
-        catch { }
-    }
+        else _isAutoRepairing = false;
 
-    internal void SyncDurability()
-    {
-        try
+        _powerRefreshCd = Mathf.Max(0f, _powerRefreshCd - Time.unscaledDeltaTime);
+        var livePwr = CurrentPowerCost;
+        if (livePwr != _lastPushedPowerCost && _powerRefreshCd <= 0f)
         {
-            var f = ResolveLogicFurniture();
-            var dur = GetDurabilityComponent(f);
-            if (f == null || dur == null) return;
-
-            var wantMax = CarrierRules.GetTier(SaveData.Level).MaxHp;
-            // 同步对齐官方配置表的 FurnitureHPMax，使官方「工事加固对账」认可高阶上限不再钳回 6000
-            SyncConfigHpCeiling(wantMax);
-
-            var oldMax = dur.MaxDurability;
-            var oldCur = dur.CurrentDurability;
-            if (oldMax == wantMax) return;
-
-            var delta = Math.Max(0, wantMax - oldMax);
-            var newCur = oldMax <= 0 ? wantMax : Math.Clamp(oldCur + delta, 1, wantMax);
-            dur.SetMaxDurability(wantMax);
-            dur.SetCurrentDurability(newCur);
-
-            try { dur.CheckAndNotifyHeadBarVisibility(); } catch { }
-            try
-            {
-                if (BaseSingleton<BattleShowWorld>.IsInstanceCreated)
-                {
-                    var amm = BaseSingleton<BattleShowWorld>.Instance?._AgentModelManager;
-                    var model = amm?.GetAgentModel(f.ShowInstanceId) ?? amm?.GetAgentModelByLogicInstanceId(f.InstanceId);
-                    model?.Furniture_ShowHeadBar(newCur, wantMax, dur.HeadBarShieldValue);
-                }
-            }
-            catch { }
-
-            AircraftCarrierPlugin.Trace($"[AC] durability synced {oldCur}/{oldMax} -> {newCur}/{wantMax} (Lv{SaveData.Level} id={f.InstanceId})");
-        }
-        catch (Exception e) { AircraftCarrierPlugin.Trace("[AC] SyncDurability: " + e.Message); }
-    }
-
-    private static void SyncConfigHpCeiling(int wantMax)
-    {
-        try
-        {
-            var dict = BagTable.Cm()?._Config_Furniture_Dict;
-            if (dict == null || !dict.TryGetValue(CarrierConfig.Id, out var cfg) || cfg == null) return;
-            var top = wantMax;
-            for (var i = 0; i < AllCarriers.Count; i++)
-            {
-                var c = AllCarriers[i];
-                if (c == null) continue;
-                var hp = CarrierRules.GetTier(c.SaveData.Level).MaxHp;
-                if (hp > top) top = hp;
-            }
-            if (cfg.FurnitureHPMax < top) { cfg.FurnitureHPMax = top; cfg.FurnitureHP = top; }
-        }
-        catch { }
-    }
-
-    private void SetupNightLights()
-    {
-        if (_lightsBuilt) return;
-        _lightsBuilt = true;
-        static Light AddSpot(Transform anchor, Transform target, Color color, float angle, float inner, float range, float intensity)
-        {
-            if (anchor == null || target == null) return null;
-            anchor.LookAt(target.position);
-            var l = anchor.GetComponent<Light>();
-            if (l == null) l = anchor.gameObject.AddComponent<Light>();
-            l.type = UnityEngine.LightType.Spot;
-            l.color = color;
-            l.spotAngle = angle;
-            l.innerSpotAngle = inner;
-            l.range = range;
-            l.intensity = intensity;
-            l.shadows = LightShadows.None;
-            return l;
-        }
-        // 纯真实 Unity 聚光灯打在干净舰体与甲板上，自然出光影层次，绝不贴假灯泡/灯带
-        _spotFwdLight = AddSpot(_spotFwdTr, _spotFwdTgt, new Color(1.0f, 0.96f, 0.90f), 92f, 46f, 6.8f, 3.8f);
-        _spotAftLight = AddSpot(_spotAftTr, _spotAftTgt, new Color(1.0f, 0.92f, 0.80f), 86f, 42f, 5.6f, 3.0f);
-        UpdateDeckFloodLights();
-    }
-
-    private void UpdateDeckFloodLights()
-    {
-        if (_spotFwdLight == null && _spotAftLight == null) return;
-        var amb = Mathf.Max(RenderSettings.ambientLight.grayscale, RenderSettings.ambientSkyColor.grayscale);
-        var sunInt = RenderSettings.sun != null ? RenderSettings.sun.intensity : 0f;
-        var daylight = Mathf.Clamp01(Mathf.Max(amb * 1.25f, sunInt * 0.55f));
-        var mul = Mathf.Lerp(1.05f, 0.12f, daylight);
-        if (_spotFwdLight != null)
-        {
-            if (_spotFwdTr != null && _spotFwdTgt != null) _spotFwdTr.LookAt(_spotFwdTgt.position);
-            _spotFwdLight.intensity = 3.8f * mul;
-        }
-        if (_spotAftLight != null)
-        {
-            if (_spotAftTr != null && _spotAftTgt != null) _spotAftTr.LookAt(_spotAftTgt.position);
-            _spotAftLight.intensity = 3.0f * mul;
+            _lastPushedPowerCost = livePwr;
+            _powerRefreshCd = 0.8f;
+            CarrierPowerArmorHooks.NotifyPowerGridChanged();
         }
     }
 
-    private Furniture ResolveLogicFurniture()
+    internal void GetLiveDurability(out int cur, out int max) => CarrierRepairBay.GetLiveDurability(this, out cur, out max);
+    internal void SyncDurability() => CarrierRepairBay.SyncDurability(this);
+
+    internal Furniture ResolveLogicFurniture()
     {
         if (!BaseSingleton<BattleLogicWorld>.IsInstanceCreated) return null;
         var all = BaseSingleton<BattleLogicWorld>.Instance?._AgentManager?.GetAllAgent();
         if (all == null) return null;
 
         Furniture nearest = null;
-        var bestD2 = 6.25f; // 2.5m 半径内最近匹配
+        var bestD2 = 6.25f;
         var myPos = transform.position;
         var tcType = Il2CppType.From(typeof(TransformComponent));
 
@@ -376,7 +398,7 @@ internal sealed class CarrierController : MonoBehaviour
         return nearest;
     }
 
-    private static FurnitureDurabilityComponent GetDurabilityComponent(Furniture f)
+    internal static FurnitureDurabilityComponent GetDurabilityComponent(Furniture f)
     {
         if (f == null) return null;
         var dict = f.agentComponentDictionary;
@@ -404,32 +426,28 @@ internal sealed class CarrierController : MonoBehaviour
     {
         if (AircraftCarrierPlugin.VlsEnabled != null && !AircraftCarrierPlugin.VlsEnabled.Value) return;
         var tier = CarrierRules.GetTier(SaveData.Level);
-        if (tier.VlsSalvoCount <= 0 || tier.VlsMaxStock <= 0) return;
+        var maxTubes = EffectiveVlsMaxStock;
+        if (tier.VlsSalvoCount <= 0 || maxTubes <= 0) return;
 
+        var rechargeSec = EffectiveVlsRechargeGameSec;
         var nowSec = ReadGameTotalSeconds(dt);
         if (_lastGameSec < 0) { _lastGameSec = nowSec; return; }
         var deltaGameSec = nowSec - _lastGameSec;
         if (deltaGameSec > 0)
         {
             _lastGameSec = nowSec;
-            if (SaveData.VlsTubeReady < tier.VlsMaxStock && VlsArmoryStock > 0 && tier.VlsRechargeGameSec > 0)
+            if (SaveData.VlsTubeReady < maxTubes && VlsArmoryStock > 0 && rechargeSec > 0)
             {
                 SaveData.VlsLoadAccSec += deltaGameSec;
-                while (SaveData.VlsLoadAccSec >= tier.VlsRechargeGameSec
-                       && SaveData.VlsTubeReady < tier.VlsMaxStock
-                       && VlsArmoryStock > 0)
+                while (SaveData.VlsLoadAccSec >= rechargeSec && SaveData.VlsTubeReady < maxTubes && VlsArmoryStock > 0)
                 {
                     if (!CarrierArmory.TryLoadMissileToTube(this)) break;
-                    SaveData.VlsLoadAccSec -= tier.VlsRechargeGameSec;
+                    SaveData.VlsLoadAccSec -= rechargeSec;
                 }
-                if (SaveData.VlsTubeReady >= tier.VlsMaxStock || VlsArmoryStock <= 0)
-                    SaveData.VlsLoadAccSec = 0;
+                if (SaveData.VlsTubeReady >= maxTubes || VlsArmoryStock <= 0) SaveData.VlsLoadAccSec = 0;
                 MarkSaveDirty();
             }
-            else if (SaveData.VlsLoadAccSec != 0)
-            {
-                SaveData.VlsLoadAccSec = 0;
-            }
+            else if (SaveData.VlsLoadAccSec != 0) SaveData.VlsLoadAccSec = 0;
         }
         else if (deltaGameSec < 0) _lastGameSec = nowSec;
 
@@ -441,9 +459,8 @@ internal sealed class CarrierController : MonoBehaviour
         if (_scanCd > 0f) return;
         _scanCd = 0.6f;
 
-        var target = CarrierWorldCache.FindNearest(transform.position, tier.VlsRange, out var targetPos);
+        var target = CarrierWorldCache.FindNearest(transform.position, EffectiveVlsRange, out var targetPos);
         if (target == null) return;
-
         if (!CarrierArmory.TryConsumeMissile(this)) return;
         _lastFireGameSec = nowSec;
         _vlsRealCd = 12f;
@@ -451,7 +468,7 @@ internal sealed class CarrierController : MonoBehaviour
         var muzzlePos = _vlsMuzzles.Count > 0
             ? _vlsMuzzles[_vlsMuzzleIdx++ % _vlsMuzzles.Count].position
             : transform.position + new Vector3(0.46f, 0.55f, 0.58f);
-        VlsMissileFx.Launch(muzzlePos, target, targetPos, tier.VlsDamage, tier.VlsRadius);
+        VlsMissileFx.Launch(muzzlePos, target, targetPos, EffectiveVlsDamage, tier.VlsRadius);
     }
 
     private void CacheAnchors()
@@ -462,12 +479,8 @@ internal sealed class CarrierController : MonoBehaviour
             if (t.name.StartsWith("Pad_") && int.TryParse(t.name.Substring(4), out var idx)
                 && idx >= 1 && idx <= CarrierRules.MaxDronePads)
                 _padAnchors[idx - 1] = t;
-            else if (t.name.StartsWith("VlsMuzzle_"))
-                _vlsMuzzles.Add(t);
-            else if (t.name == "Light_DeckSpotFwd")        _spotFwdTr = t;
-            else if (t.name == "Light_DeckSpotFwd_Target") _spotFwdTgt = t;
-            else if (t.name == "Light_DeckSpotAft")        _spotAftTr = t;
-            else if (t.name == "Light_DeckSpotAft_Target") _spotAftTgt = t;
+            else if (t.name.StartsWith("VlsMuzzle_")) _vlsMuzzles.Add(t);
+            else _deckLights.BindAnchor(t);
         }
     }
 

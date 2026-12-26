@@ -133,7 +133,7 @@ internal static class CarrierAmmoConfig
         r.ID = d.Id;
         r.ShopName = d.Name; r.ShopName_Local = d.Name;
         r.DemoTwoMode = 0; r.IsUseable = true;
-        r.MaterialList = L(d.Materials);
+        r.MaterialList = L(CarrierMaterialsCatalog.GetAmmoCraftMaterials(d.Id));
         r.ProductID = L(d.Id); r.FailedID = L();
         r.Level = 1; r.DiscountRate = 1f; r.LifeMin = d.LifeMin;
         r.show_level = 0; r.craft_level = 0;

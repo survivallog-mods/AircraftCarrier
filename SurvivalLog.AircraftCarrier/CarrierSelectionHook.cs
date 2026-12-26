@@ -11,8 +11,21 @@ namespace SurvivalLog.AircraftCarrier;
 /// <summary>双模式两步交互：正常模式直接点航母/无人机弹浮窗；布局模式 SelectMenu 也注入「航母总控」。</summary>
 internal static class CarrierSelectionHook
 {
+    private const float ClickMaxDragPx = 10f;
+    private const float ClickMaxDuration = 0.40f;
+
     internal static CarrierController SelectedCarrier { get; private set; }
     internal static DroneUnit SelectedDrone { get; private set; }
+
+    private static bool _lmbTracking, _lmbStartedOverUi, _lmbStartedInPopover;
+    private static Vector2 _lmbDownPos;
+    private static float _lmbDownTime;
+
+    private static bool IsPointerOverGameUi()
+    {
+        try { return MouseRaycastService.IsPointerOverUI(); }
+        catch { return false; }
+    }
 
     internal static void ClearDroneSelection()
     {
@@ -35,10 +48,49 @@ internal static class CarrierSelectionHook
                 if (CarrierWebUi.IsOpen) { CarrierWebUi.Close(); return; }
                 if (CarrierWebUi.IsPopoverVisible || SelectedDrone != null) { ClearAllSelection(); return; }
             }
-            if (CarrierWebUi.IsOpen) return;
-            if (!Input.GetMouseButtonDown(0)) return;
+            if (CarrierWebUi.IsOpen) { _lmbTracking = false; return; }
+            if (CarrierWebUi.IsPopoverVisible
+                && (Input.GetMouseButtonDown(1) || Mathf.Abs(Input.mouseScrollDelta.y) > 0.01f))
+            {
+                ClearAllSelection();
+                _lmbTracking = false;
+                return;
+            }
+
+            if (Input.GetMouseButtonDown(0))
+            {
+                var downPos = Input.mousePosition;
+                var inPop = CarrierWebUi.IsPointerInPopoverRect(downPos);
+                _lmbTracking = true;
+                _lmbDownPos = downPos;
+                _lmbDownTime = Time.unscaledTime;
+                _lmbStartedInPopover = inPop;
+                _lmbStartedOverUi = !inPop && IsPointerOverGameUi();
+                return;
+            }
+
+            if (Input.GetMouseButton(0))
+            {
+                if (_lmbTracking && Vector2.Distance((Vector2)Input.mousePosition, _lmbDownPos) > ClickMaxDragPx)
+                {
+                    _lmbTracking = false;
+                    if (!_lmbStartedInPopover && CarrierWebUi.IsPopoverVisible) ClearAllSelection();
+                }
+                return;
+            }
+
+            if (!Input.GetMouseButtonUp(0) || !_lmbTracking) return;
+            _lmbTracking = false;
             // 点击落在浮窗按钮矩形内时，交给 WebView 处理 pointerdown，绝不当作点空地关闭
-            if (CarrierWebUi.IsPointerInPopoverRect(Input.mousePosition)) return;
+            if (_lmbStartedInPopover) return;
+            if (_lmbStartedOverUi || IsPointerOverGameUi())
+            {
+                if (CarrierWebUi.IsPopoverVisible) ClearAllSelection();
+                return;
+            }
+            if (Vector2.Distance((Vector2)Input.mousePosition, _lmbDownPos) > ClickMaxDragPx
+                || Time.unscaledTime - _lmbDownTime > ClickMaxDuration)
+                return;
 
             var cam = Camera.main;
             if (cam == null) return;
@@ -162,8 +214,9 @@ internal static class CarrierSelectionHook
         {
             try
             {
-                if (__0 == null || __0.FurnitureConfigId != CarrierConfig.Id) return;
+                if (__0 == null) return;
                 ClearAllSelection();
+                if (__0.FurnitureConfigId != CarrierConfig.Id) return;
                 var ctrl = FindCarrierByLogicId(__0.FurnitureLogicId);
                 if (ctrl != null) { ctrl.BindLogicId(__0.FurnitureLogicId); SelectedCarrier = ctrl; }
 
