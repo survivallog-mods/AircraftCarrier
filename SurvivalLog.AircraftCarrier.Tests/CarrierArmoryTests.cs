@@ -20,14 +20,14 @@ public sealed class CarrierArmoryTests
         Assert.Equal(2000, normal.Capacity);
 
         Assert.Equal(99022, exp.ItemId);
-        Assert.Equal(20, exp.PerPack);
-        Assert.Equal(400, exp.Capacity);
+        Assert.Equal(30, exp.PerPack);
+        Assert.Equal(600, exp.Capacity);
         Assert.Equal(99023, inc.ItemId);
-        Assert.Equal(15, inc.PerPack);
-        Assert.Equal(300, inc.Capacity);
+        Assert.Equal(25, inc.PerPack);
+        Assert.Equal(500, inc.Capacity);
         Assert.Equal(99024, mis.ItemId);
         Assert.Equal(1, mis.PerPack);
-        Assert.Equal(20, mis.Capacity);
+        Assert.Equal(30, mis.Capacity);
     }
 
     [Fact]

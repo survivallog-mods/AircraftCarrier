@@ -16,7 +16,7 @@ internal static class CarrierModelSupply
 {
     private const string BundleResource = "SurvivalLog.AircraftCarrier.Resources.aircraftcarrier_assets";
     private static readonly DeviceModel.Shape CarrierShape =
-        new(new Vector3(6.18f, 1.38f, 1.79f), new Vector3(0f, 0.69f, 0f), 2.15f, 1.0f);
+        new(new Vector3(6.18f, 1.68f, 1.79f), new Vector3(0f, 0.84f, 0f), 2.45f, 1.30f);
 
     private static AssetBundle _bundle;
     private static GameObject _carrierTpl, _droneTpl, _missileTpl, _explosionTpl;

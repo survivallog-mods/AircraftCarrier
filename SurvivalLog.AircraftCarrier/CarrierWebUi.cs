@@ -106,7 +106,7 @@ internal static class CarrierWebUi
         if (cam == null) return false;
         var anchor = _popoverDrone != null
             ? _popoverDrone.transform.position + Vector3.up * 0.40f
-            : (_popoverCarrier != null ? _popoverCarrier.transform.position + Vector3.up * 1.25f : Vector3.zero);
+            : (_popoverCarrier != null ? _popoverCarrier.transform.position + Vector3.up * 1.55f : Vector3.zero);
         var sp = cam.WorldToScreenPoint(anchor);
         if (sp.z <= 0f) return false;
         var scale = Mathf.Max(1f, Screen.height / 1080f);
@@ -273,7 +273,7 @@ internal static class CarrierWebUi
             return true;
         var anchor = _popoverDrone != null
             ? _popoverDrone.transform.position + Vector3.up * 0.40f
-            : _popoverCarrier.transform.position + Vector3.up * 1.25f;
+            : _popoverCarrier.transform.position + Vector3.up * 1.55f;
         sp = cam.WorldToScreenPoint(anchor);
         if (sp.z <= 0f) return true;
         xPct = (sp.x / Mathf.Max(1f, Screen.width)) * 100f;

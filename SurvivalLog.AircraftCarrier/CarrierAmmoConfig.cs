@@ -22,39 +22,35 @@ internal static class CarrierAmmoConfig
     private sealed class AmmoDef
     {
         public int Id;
-        public string Name, Des1, Des2, IconFile;
+        public string Name, RecipeName, Des1, Des2, IconFile;
         public int StackLimit, SizeW, SizeH, Weight, Price, UseTimes, LifeMin;
-        public int[] Materials;
     }
 
     private static readonly AmmoDef[] Defs =
     {
         new()
         {
-            Id = ExplosiveId, Name = "爆炸弹",
-            Des1 = "一盒 20 发航母无人机专用高爆弹药，存入航母弹药库后供无人机补弹。",
+            Id = ExplosiveId, Name = "爆炸弹", RecipeName = "爆炸弹 ×2",
+            Des1 = "一盒 30 发航母无人机专用高爆弹药，存入航母弹药库后供无人机补弹。",
             Des2 = "航母弹药库装填使用",
             IconFile = "ac_ammo_explosive.png",
-            StackLimit = 5, SizeW = 1, SizeH = 1, Weight = 250, Price = 55, UseTimes = 20, LifeMin = 45,
-            Materials = new[] { 20004, 20004, 20004, 26134, 26134 } // 铁皮×3 + 土制炸药×2
+            StackLimit = 5, SizeW = 1, SizeH = 1, Weight = 250, Price = 45, UseTimes = 30, LifeMin = 40,
         },
         new()
         {
-            Id = IncendiaryId, Name = "燃烧弹",
-            Des1 = "一盒 15 发航母无人机专用燃烧弹药，存入航母弹药库后供无人机补弹。",
+            Id = IncendiaryId, Name = "燃烧弹", RecipeName = "燃烧弹 ×2",
+            Des1 = "一盒 25 发航母无人机专用燃烧弹药，存入航母弹药库后供无人机补弹。",
             Des2 = "航母弹药库装填使用",
             IconFile = "ac_ammo_incendiary.png",
-            StackLimit = 5, SizeW = 1, SizeH = 1, Weight = 250, Price = 55, UseTimes = 15, LifeMin = 45,
-            Materials = new[] { 20004, 20004, 15504, 15504, 26134 } // 铁皮×2 + 普通酒精×2 + 土制炸药×1
+            StackLimit = 5, SizeW = 1, SizeH = 1, Weight = 250, Price = 40, UseTimes = 25, LifeMin = 40,
         },
         new()
         {
-            Id = MissileId, Name = "巡航导弹",
+            Id = MissileId, Name = "巡航导弹", RecipeName = "巡航导弹 ×3",
             Des1 = "航母 VLS 垂直发射井专用远程追踪导弹，存入航母弹药库后自动发射。",
             Des2 = "航母弹药库装填使用",
             IconFile = "ac_ammo_missile.png",
-            StackLimit = 3, SizeW = 2, SizeH = 1, Weight = 800, Price = 180, UseTimes = 1, LifeMin = 75,
-            Materials = new[] { 20360, 26140, 26140, 20371, 20372 } // 精致铁皮×1 + 强效土制炸药×2 + 集成电路×1 + 电线×1
+            StackLimit = 3, SizeW = 2, SizeH = 1, Weight = 800, Price = 60, UseTimes = 1, LifeMin = 45,
         },
     };
 
@@ -131,10 +127,14 @@ internal static class CarrierAmmoConfig
     {
         if (!pl.TryGetValue(d.Id, out var r) || r == null) { r = new Config_ProductionList(); pl[d.Id] = r; }
         r.ID = d.Id;
-        r.ShopName = d.Name; r.ShopName_Local = d.Name;
+        r.ShopName = d.RecipeName; r.ShopName_Local = d.RecipeName;
         r.DemoTwoMode = 0; r.IsUseable = true;
         r.MaterialList = L(CarrierMaterialsCatalog.GetAmmoCraftMaterials(d.Id));
-        r.ProductID = L(d.Id); r.FailedID = L();
+        var prodCount = CarrierMaterialsCatalog.GetAmmoCraftProductCount(d.Id);
+        var products = new Il2CppSystem.Collections.Generic.List<int>();
+        for (var i = 0; i < prodCount; i++) products.Add(d.Id);
+        r.ProductID = products;
+        r.FailedID = L();
         r.Level = 1; r.DiscountRate = 1f; r.LifeMin = d.LifeMin;
         r.show_level = 0; r.craft_level = 0;
         r.perfect_item_id = L(); r.perfect_rate = 0f;

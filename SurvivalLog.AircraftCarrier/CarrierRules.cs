@@ -137,9 +137,9 @@ internal static class CarrierRules
     private static readonly ArmorySpec[] ArmorySpecs =
     {
         new() { Slot = ArmorySlot.Normal,     ItemId = 26133, Name = "子弹",     PerPack = 100, Capacity = 2000, Unit = "发", PackUnit = "盒", WebIcon = "../../Res/Material/UI_Item_Icon_Mat_zidan.png" },
-        new() { Slot = ArmorySlot.Explosive,  ItemId = 99022, Name = "爆炸弹",   PerPack = 20,  Capacity = 400,  Unit = "发", PackUnit = "盒", WebIcon = "../../Res/Icon/ac_ammo_explosive.png" },
-        new() { Slot = ArmorySlot.Incendiary, ItemId = 99023, Name = "燃烧弹",   PerPack = 15,  Capacity = 300,  Unit = "发", PackUnit = "盒", WebIcon = "../../Res/Icon/ac_ammo_incendiary.png" },
-        new() { Slot = ArmorySlot.Missile,    ItemId = 99024, Name = "巡航导弹", PerPack = 1,   Capacity = 20,   Unit = "枚", PackUnit = "枚", WebIcon = "../../Res/Icon/ac_ammo_missile.png" },
+        new() { Slot = ArmorySlot.Explosive,  ItemId = 99022, Name = "爆炸弹",   PerPack = 30,  Capacity = 600,  Unit = "发", PackUnit = "盒", WebIcon = "../../Res/Icon/ac_ammo_explosive.png" },
+        new() { Slot = ArmorySlot.Incendiary, ItemId = 99023, Name = "燃烧弹",   PerPack = 25,  Capacity = 500,  Unit = "发", PackUnit = "盒", WebIcon = "../../Res/Icon/ac_ammo_incendiary.png" },
+        new() { Slot = ArmorySlot.Missile,    ItemId = 99024, Name = "巡航导弹", PerPack = 1,   Capacity = 30,   Unit = "枚", PackUnit = "枚", WebIcon = "../../Res/Icon/ac_ammo_missile.png" },
     };
 
     private static readonly CarrierTierSpec[] Tiers =

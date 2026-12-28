@@ -91,12 +91,12 @@ public sealed class CarrierRulesTests
     {
         Assert.Equal(2000, CarrierRules.ComputeArmoryCapacity(ArmorySlot.Normal, 0));
         Assert.Equal(12000, CarrierRules.ComputeArmoryCapacity(ArmorySlot.Normal, 5));
-        Assert.Equal(400, CarrierRules.ComputeArmoryCapacity(ArmorySlot.Explosive, 0));
-        Assert.Equal(2400, CarrierRules.ComputeArmoryCapacity(ArmorySlot.Explosive, 5));
-        Assert.Equal(300, CarrierRules.ComputeArmoryCapacity(ArmorySlot.Incendiary, 0));
-        Assert.Equal(1800, CarrierRules.ComputeArmoryCapacity(ArmorySlot.Incendiary, 5));
-        Assert.Equal(20, CarrierRules.ComputeArmoryCapacity(ArmorySlot.Missile, 0));
-        Assert.Equal(120, CarrierRules.ComputeArmoryCapacity(ArmorySlot.Missile, 5));
+        Assert.Equal(600, CarrierRules.ComputeArmoryCapacity(ArmorySlot.Explosive, 0));
+        Assert.Equal(3600, CarrierRules.ComputeArmoryCapacity(ArmorySlot.Explosive, 5));
+        Assert.Equal(500, CarrierRules.ComputeArmoryCapacity(ArmorySlot.Incendiary, 0));
+        Assert.Equal(3000, CarrierRules.ComputeArmoryCapacity(ArmorySlot.Incendiary, 5));
+        Assert.Equal(30, CarrierRules.ComputeArmoryCapacity(ArmorySlot.Missile, 0));
+        Assert.Equal(180, CarrierRules.ComputeArmoryCapacity(ArmorySlot.Missile, 5));
         Assert.Equal(150, CarrierRules.ComputeRepairCapacity(0));
         Assert.Equal(900, CarrierRules.ComputeRepairCapacity(5));
 
@@ -174,7 +174,7 @@ public sealed class CarrierRulesTests
     }
 
     [Fact]
-    public void MaterialsCatalog_TestModeUsesDistinctWorkbenchKeys_FormalModeIsComplete()
+    public void MaterialsCatalog_UsesDistinctWorkbenchKeys_AndAllCostsAreComplete()
     {
         static string KeyOf(int[] ids)
         {
@@ -183,37 +183,129 @@ public sealed class CarrierRulesTests
             return string.Join(",", copy);
         }
 
-        Assert.True(CarrierMaterialsCatalog.TestCheapMaterials);
-        Assert.True(CarrierMaterialsCatalog.GetCarrierCraftMaterials(forceFormal: true).Length > 10);
+        Assert.True(CarrierMaterialsCatalog.GetCarrierCraftMaterials().Length > 10);
 
-        foreach (var formal in new[] { false, true })
+        var keys = new System.Collections.Generic.HashSet<string>
         {
-            var keys = new System.Collections.Generic.HashSet<string>
-            {
-                KeyOf(CarrierMaterialsCatalog.GetCarrierCraftMaterials(formal)),
-                KeyOf(CarrierMaterialsCatalog.GetAmmoCraftMaterials(99022, formal)),
-                KeyOf(CarrierMaterialsCatalog.GetAmmoCraftMaterials(99023, formal)),
-                KeyOf(CarrierMaterialsCatalog.GetAmmoCraftMaterials(99024, formal)),
-            };
-            Assert.Equal(4, keys.Count);
-        }
+            KeyOf(CarrierMaterialsCatalog.GetCarrierCraftMaterials()),
+            KeyOf(CarrierMaterialsCatalog.GetAmmoCraftMaterials(99022)),
+            KeyOf(CarrierMaterialsCatalog.GetAmmoCraftMaterials(99023)),
+            KeyOf(CarrierMaterialsCatalog.GetAmmoCraftMaterials(99024)),
+        };
+        Assert.Equal(4, keys.Count);
 
         for (var lv = 2; lv <= CarrierRules.MaxCarrierLevel; lv++)
-        {
-            var testCost = CarrierMaterialsCatalog.GetCarrierUpgradeCost(lv, forceFormal: false);
-            Assert.Single(testCost);
-            Assert.Equal(20004, testCost[0].ItemId);
-            Assert.NotEmpty(CarrierMaterialsCatalog.GetCarrierUpgradeCost(lv, forceFormal: true));
-        }
+            Assert.NotEmpty(CarrierMaterialsCatalog.GetCarrierUpgradeCost(lv));
 
         for (var t = 0; t < CarrierRules.TechTypeCount; t++)
-        {
             for (var lv = 1; lv <= CarrierRules.MaxTechLevel; lv++)
+                Assert.NotEmpty(CarrierMaterialsCatalog.GetTechUpgradeCost((CarrierTechType)t, lv));
+
+        for (var a = 0; a < CarrierRules.AmmoBranchCount; a++)
+            for (var lv = 2; lv <= CarrierRules.MaxAmmoLevel; lv++)
+                Assert.NotEmpty(CarrierMaterialsCatalog.GetAmmoUpgradeCost((AmmoType)a, lv));
+    }
+
+    [Fact]
+    public void CraftRecipes_FitInVanilla6x6Workbench_UnderAllDeterministicOrders()
+    {
+        static (int w, int h) OfficialSize(int id) => id switch
+        {
+            9009 or 20210 or 20311 or 20360 or 20373 or 20378 or 20380 or 20381 or 20382 or 20386 => (2, 2),
+            20372 or 20374 or 26133 => (2, 1),
+            15504 or 15505 or 15506 or 20302 => (1, 2),
+            _ => (1, 1)
+        };
+
+        static bool GreedyPack6x6((int w, int h)[] rects)
+        {
+            var grid = new bool[6, 6];
+            foreach (var (w, h) in rects)
             {
-                var formal = CarrierMaterialsCatalog.GetTechUpgradeCost((CarrierTechType)t, lv, forceFormal: true);
-                Assert.NotEmpty(formal);
+                var placed = false;
+                for (var y = 0; y <= 6 - h && !placed; y++)
+                {
+                    for (var x = 0; x <= 6 - w && !placed; x++)
+                    {
+                        var ok = true;
+                        for (var dy = 0; dy < h && ok; dy++)
+                            for (var dx = 0; dx < w && ok; dx++)
+                                if (grid[y + dy, x + dx]) ok = false;
+                        if (!ok) continue;
+                        for (var dy = 0; dy < h; dy++)
+                            for (var dx = 0; dx < w; dx++)
+                                grid[y + dy, x + dx] = true;
+                        placed = true;
+                    }
+                }
+                if (!placed) return false;
             }
+            return true;
         }
+
+        var recipes = new[]
+        {
+            CarrierMaterialsCatalog.GetCarrierCraftMaterials(),
+            CarrierMaterialsCatalog.GetAmmoCraftMaterials(99022),
+            CarrierMaterialsCatalog.GetAmmoCraftMaterials(99023),
+            CarrierMaterialsCatalog.GetAmmoCraftMaterials(99024),
+        };
+        foreach (var ids in recipes)
+        {
+            var rects = Array.ConvertAll(ids, OfficialSize);
+            var area = 0;
+            foreach (var (w, h) in rects) area += w * h;
+            Assert.True(area <= 36);
+
+            var bigFirst = ((int w, int h)[])rects.Clone();
+            Array.Sort(bigFirst, (a, b) => (b.w * b.h).CompareTo(a.w * a.h));
+            Assert.True(GreedyPack6x6(bigFirst));
+
+            var smallFirst = ((int w, int h)[])rects.Clone();
+            Array.Sort(smallFirst, (a, b) => (a.w * a.h).CompareTo(b.w * b.h));
+            Assert.True(GreedyPack6x6(smallFirst));
+
+            var ascIds = (int[])ids.Clone();
+            Array.Sort(ascIds);
+            Assert.True(GreedyPack6x6(Array.ConvertAll(ascIds, OfficialSize)));
+
+            Array.Reverse(ascIds);
+            Assert.True(GreedyPack6x6(Array.ConvertAll(ascIds, OfficialSize)));
+        }
+
+        Assert.Equal(2, CarrierMaterialsCatalog.GetAmmoCraftProductCount(99022));
+        Assert.Equal(2, CarrierMaterialsCatalog.GetAmmoCraftProductCount(99023));
+        Assert.Equal(3, CarrierMaterialsCatalog.GetAmmoCraftProductCount(99024));
+    }
+
+    [Fact]
+    public void FormalMaterials_ExcludeAllNonCraftableShopOnlyParts()
+    {
+        // 实表验证：全部高级件必须可通过工作台递归合成（基础材料除外），禁止引入不可制作的商店限定件（如 20380/20381/20382/20386）
+        var allowed = new System.Collections.Generic.HashSet<int>
+        {
+            20001, 20002, 20003, 20004, 20005, 15504, 15505, 15506, // 基础材料
+            20210, 20302, 20311, 20312, 20360, 20361, 20362,         // T2 可制作
+            20371, 20372, 20373, 20374, 20377, 20378, 9009,          // T3/T4 可制作
+            26133, 26134, 26139, 26140,                              // 弹药/炸药可制作
+        };
+
+        foreach (var id in CarrierMaterialsCatalog.GetCarrierCraftMaterials())
+            Assert.Contains(id, allowed);
+        foreach (var ammoId in new[] { 99022, 99023, 99024 })
+            foreach (var id in CarrierMaterialsCatalog.GetAmmoCraftMaterials(ammoId))
+                Assert.Contains(id, allowed);
+        for (var lv = 2; lv <= CarrierRules.MaxCarrierLevel; lv++)
+            foreach (var c in CarrierMaterialsCatalog.GetCarrierUpgradeCost(lv))
+                Assert.Contains(c.ItemId, allowed);
+        for (var t = 0; t < CarrierRules.TechTypeCount; t++)
+            for (var lv = 1; lv <= CarrierRules.MaxTechLevel; lv++)
+                foreach (var c in CarrierMaterialsCatalog.GetTechUpgradeCost((CarrierTechType)t, lv))
+                    Assert.Contains(c.ItemId, allowed);
+        for (var a = 0; a < CarrierRules.AmmoBranchCount; a++)
+            for (var lv = 2; lv <= CarrierRules.MaxAmmoLevel; lv++)
+                foreach (var c in CarrierMaterialsCatalog.GetAmmoUpgradeCost((AmmoType)a, lv))
+                    Assert.Contains(c.ItemId, allowed);
     }
 
     [Fact]

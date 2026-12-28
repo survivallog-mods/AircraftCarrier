@@ -285,7 +285,7 @@ internal sealed class CarrierController : MonoBehaviour
         for (var i = 0; i < CarrierRules.MaxDronePads; i++)
         {
             var pad = _padAnchors[i];
-            var homePos = pad != null ? pad.position : transform.position + new Vector3(-2.03f + (i % 4) * 0.98f, 0.50f, i < 4 ? -0.36f : 0.36f);
+            var homePos = pad != null ? pad.position : transform.position + new Vector3(-2.03f + (i % 4) * 0.98f, 0.80f, i < 4 ? -0.36f : 0.36f);
             var homeRot = transform.rotation * Quaternion.Euler(0f, -90f, 0f);
             if (i < tier.ActivePads)
             {
@@ -467,7 +467,7 @@ internal sealed class CarrierController : MonoBehaviour
 
         var muzzlePos = _vlsMuzzles.Count > 0
             ? _vlsMuzzles[_vlsMuzzleIdx++ % _vlsMuzzles.Count].position
-            : transform.position + new Vector3(0.46f, 0.55f, 0.58f);
+            : transform.position + new Vector3(0.46f, 0.85f, 0.58f);
         VlsMissileFx.Launch(muzzlePos, target, targetPos, EffectiveVlsDamage, tier.VlsRadius);
     }
 
