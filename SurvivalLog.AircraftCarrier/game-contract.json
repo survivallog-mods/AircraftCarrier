@@ -1,0 +1,62 @@
+{
+  "contractSpec": 1,
+  "verifiedGamekb": "",
+  "hooks": [
+    { "type": "GameCore.HotUpdate.Battle.Show.AgentModelManager", "member": "OnSelectFurnitureShow", "kind": "harmony", "sig": "(long,long)", "why": "选中航母模型时绑定逻辑实例 ID" },
+    { "type": "GameCore.HotUpdate.ReduxUI.BaseStateReducer", "member": "ExecuteFurnitureFunction", "kind": "harmony", "sig": "(long,int,int,Vector3,Quaternion,long)", "why": "拦截 99021 航母总控指令直开面板" },
+    { "type": "GameCore.HotUpdate.ReduxUI.BaseStateReducer", "member": "ExecuteFurnitureFunctionSimple", "kind": "harmony", "sig": "(long,int,int,Vector3,Quaternion)", "why": "拦截简化路径 99021 航母总控指令" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.FurnitureDurabilityComponent", "member": "TakeDamage", "kind": "harmony", "sig": "(int,bool,string,bool)", "why": "Prefix 按护甲科技百分比减伤" },
+    { "type": "GameCore.HotUpdate.Battle.BattleResource", "member": "LoadGameObject", "kind": "harmony", "sig": "(string)", "why": "拦截 P_AircraftCarrier 供应航母 AssetBundle 预制体" },
+    { "type": "GameCore.HotUpdate.Battle.BattleResource", "member": "LoadGameObject", "kind": "harmony", "sig": "(string,GameObject,bool)", "why": "带父节点重载供应航母预制体" },
+    { "type": "GameCore.HotUpdate.Battle.BattleResource", "member": "LoadGameObject", "kind": "harmony", "sig": "(string,GameObject,Vector3,Vector3,Vector3)", "why": "带变换重载供应航母预制体" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.Furniture", "member": "CanShowOnHit", "kind": "harmony", "ret": "bool", "why": "DefenseShared 启用自建防御设备受击与悬停交互" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.TowerCombatManager", "member": "ApplyZombieBite", "kind": "harmony", "sig": "(Zombie)", "why": "标记当前啃咬窗口供全僵尸咬伤判定" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.TowerCombatManager", "member": "GetDeviceBiteDamage", "kind": "harmony", "sig": "(int,int)", "ret": "int", "why": "咬伤置 0 交官方 AttackValue 兜底" },
+    { "type": "GameCore.HotUpdate.GameKey", "member": "IsRecipeLockedForCurrentSave", "kind": "harmony", "sig": "(int)", "ret": "bool", "why": "老档解锁航母 99020 及 99022..99024 弹药配方" },
+    { "type": "GameCore.HotUpdate.Battle.Logic.PowerManager", "member": "GetEffectivePowerCost", "kind": "harmony", "sig": "(Config_Furniture,long)", "ret": "float", "why": "按航母实时功耗与能耗科技动态缩放电网负荷" },
+    { "type": "GameCore.HotUpdate.ReduxUI.Reducer_Web_SelectMenu", "member": "ExecuteSelectMenuFunction", "kind": "harmony", "sig": "(long,int,int,Vector3,Quaternion)", "why": "拦截菜单点击 99021 打开总控台" },
+    { "type": "GameCore.HotUpdate.ReduxUI.Reducer_Web_SelectMenu", "member": "RA_Open", "kind": "harmony", "why": "为 99020 航母注入「航母总控」菜单按钮" },
+    { "type": "GameCore.HotUpdate.ReduxUI.Reducer_Web_SelectMenu", "member": "TryDispatchWithoutLeadingRole", "kind": "harmony", "sig": "(int,long)", "ret": "bool", "why": "99021 无需主角走近即可直接打开总控台" },
+    { "type": "Vuplex.WebView.Internal.BaseWebView", "member": "HandleMessageEmitted", "kind": "harmony", "sig": "(string)", "why": "消费 __ACUI__: 桥接消息并感知 Root 重载" }
+  ],
+  "events": [
+    { "kind": "notify", "name": "EnumNotify_Fmod.Fmod_PlayBattleActionVaried", "value": 14029, "why": "播放无人机射击/爆炸/VLS 发射等原生 3D 战斗音效" },
+    { "kind": "redux", "name": "Ac_PopText_AddPopText", "why": "材料/弹药操作结果飘字提示" },
+    { "kind": "redux", "name": "Ac_SelectMenu_Open", "why": "布局模式选中航母时注入功能按钮" },
+    { "kind": "webviewBridge", "name": "__ACUI__:", "why": "carrier_panel.js 到 CarrierWebUi 的控制指令桥" }
+  ],
+  "tables": [
+    { "table": "Config_DefenseLv", "cols": ["Info_Local", "unlock_recipes"], "keys": [4], "invariant": "防线 Lv4 行追加解锁航母 99020 与弹药 99022..99024" },
+    { "table": "Config_Furniture", "cols": "*" },
+    { "table": "Config_FurnitureFunc", "cols": "*" },
+    { "table": "Config_GlobalSetting", "cols": ["Params1", "Params3"], "keys": ["TowerZombieAttackDevice", "TowerDeviceRepairHpPerUnit", "TowerDeviceRepairPartItemId", "TowerDeviceRepairCostRatio"], "watch": ["schema", "rowSemantics"], "invariant": "僵尸啃咬规则与防御设备修理零件表格式为 id:val;" },
+    { "table": "Config_Item", "cols": "*" },
+    { "table": "Config_ProductionList", "cols": "*" },
+    { "table": "Config_TowerDevice", "cols": "*" },
+    { "table": "Config_TowerZombieType", "cols": ["ID"] }
+  ],
+  "enums": [
+    { "type": "GameCore.HotUpdate.BattleSelectBtnType", "used": [0], "why": "FurnitureFunc=0 注入航母总控菜单按钮" }
+  ],
+  "webui": {
+    "pages": [
+      { "dir": "Root", "mode": "inject", "anchors": ["id=\"iframe-container\""], "risk": "carrier_panel.js 遍历 #iframe-container 查找 CoreUI0/CoreUI1 挂载" },
+      { "dir": "CoreUI0", "mode": "inject", "anchors": ["data-interactive"], "risk": "首选总控台与浮窗宿主 iframe" },
+      { "dir": "CoreUI1", "mode": "inject", "anchors": ["data-interactive"], "risk": "次选总控台与浮窗宿主 iframe" }
+    ]
+  },
+  "assets": {
+    "unitySensitive": true,
+    "shaders": ["Universal Render Pipeline/Lit", "Universal Render Pipeline/Unlit"],
+    "materialProps": ["_BaseColor", "_BaseMap", "_BumpMap", "_Metallic", "_Smoothness", "_OcclusionMap", "_EmissionMap", "_AlphaClip", "_Cutoff"],
+    "icons": ["Res/Material/UI_Item_Icon_Mat_zidan.png", "Res/Material/UI_Item_Icon_Mat_M_muban.png", "Res/icon/icon_line_upgrade.png"],
+    "risk": "内嵌 aircraftcarrier_assets AssetBundle 依赖 Unity 引擎版本与 URP 着色器属性兼容"
+  },
+  "chains": [
+    "CarrierConfig.TryInjectFast -> 注入 99020/99021/99022..99024 六表行并解锁 DefenseLv4 -> CarrierModelSupply.Arm",
+    "BattleResource.LoadGameObject -> CarrierModelSupply.Supply -> DeviceModel.Finalize -> CarrierController",
+    "PowerManager.GetEffectivePowerCost & FurnitureDurabilityComponent.TakeDamage -> 航母动态功耗与护甲减伤",
+    "TowerCombatManager.ApplyZombieBite/GetDeviceBiteDamage -> CarrierBiteRule -> 全僵尸啃咬兼容",
+    "BaseWebView.HandleMessageEmitted(__ACUI__:) -> CarrierWebUi -> CarrierArmory/CarrierRepairBay"
+  ]
+}
